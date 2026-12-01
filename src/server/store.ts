@@ -140,7 +140,7 @@ export function viewTable(table: number, now = Date.now()): TableView {
   const t = getTable(table);
   const rounds: LiveRound[] = t.rounds.map((r) => {
     // real times where the kitchen has acted, estimates where it hasn't yet
-    const cookAt = r.acceptedAt ?? Math.max(now, r.placedAt + EXPECTED_ACCEPT_MS);
+    const cookAt = r.acceptedAt ?? r.placedAt + EXPECTED_ACCEPT_MS;
     return {
       id: r.id,
       placedAt: r.placedAt,
@@ -148,7 +148,7 @@ export function viewTable(table: number, now = Date.now()): TableView {
       items: r.items.flatMap((it) => {
         const m = findItem(it.menuId);
         if (!m) return [];
-        const readyAt = it.doneAt ?? Math.max(now, cookAt + it.prep * MIN);
+        const readyAt = it.doneAt ?? cookAt + it.prep * MIN;
         const servedAt = r.pickedAt ?? readyAt + EXPECTED_SERVE_MS;
         return [{
           id: it.id, menuId: it.menuId, roundId: r.id, name: m.name, note: m.note, image: m.image, tint: m.tint,

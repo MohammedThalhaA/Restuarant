@@ -64,11 +64,16 @@ export function useLive<T extends { now: number }>(url: string, intervalMs = 200
 
 /** Current server time, ticking every `tickMs`. */
 export function useServerNow(offset: number, tickMs = 1000) {
+  const offsetRef = useRef(offset);
+  useEffect(() => {
+    offsetRef.current = offset;
+  }, [offset]);
+
   const [now, setNow] = useState(() => Date.now() + offset);
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now() + offset), tickMs);
+    const id = setInterval(() => setNow(Date.now() + offsetRef.current), tickMs);
     return () => clearInterval(id);
-  }, [offset, tickMs]);
+  }, [tickMs]);
   return now;
 }
 
