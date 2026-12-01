@@ -1,0 +1,171 @@
+// Shapes the server sends to the customer screens (safe to import on the client).
+
+import type { ItemStatus } from "./order";
+
+export interface LiveItem {
+  id: string;
+  menuId: string;
+  roundId: string;
+  name: string;
+  note: string;
+  image: string;
+  tint: string;
+  qty: number;
+  price: number;
+  isVeg: boolean;
+  spice: number;
+  status: ItemStatus;
+  /** epoch ms — when the kitchen starts it, when it's ready, when it reaches the table */
+  cookAt: number;
+  readyAt: number;
+  servedAt: number;
+}
+
+export interface LiveRound {
+  id: string;
+  placedAt: number;
+  by?: string;
+  items: LiveItem[];
+}
+
+export type PayMethod = "upi" | "card" | "cash";
+
+export interface TableView {
+  /** server clock, to line up client countdowns */
+  now: number;
+  table: number;
+  sessionId: string;
+  rounds: LiveRound[];
+  billRequestedAt: number | null;
+  paidAt: number | null;
+  payment: { method: PayMethod; amount: number; mode: "test" } | null;
+  rating: { stars: number; comment: string } | null;
+  lastWaiterCallAt: number | null;
+}
+
+export interface RoomPlayer {
+  id: string;
+  name: string;
+  table: number;
+}
+
+export interface RoomView {
+  id: string;
+  kind: import("./games-rules").GameKind;
+  status: "waiting" | "playing" | "finished";
+  /** [0] plays X / first disc */
+  players: RoomPlayer[];
+  invited: RoomPlayer | null;
+  board: number[];
+  turn: 0 | 1;
+  winner: 0 | 1 | null;
+  draw: boolean;
+  line: number[];
+  lastMove: number | null;
+  /** which seat this phone is (null = watching) */
+  youAre: 0 | 1 | null;
+  rematch: [boolean, boolean];
+  forfeit: boolean;
+  updatedAt: number;
+}
+
+export interface LobbyView {
+  now: number;
+  me: RoomPlayer | null;
+  /** other players with the Play screen open right now */
+  online: (RoomPlayer & { busy: boolean })[];
+  /** games waiting for anyone to join */
+  open: RoomView[];
+  /** games someone started for me */
+  invites: RoomView[];
+  /** the game I'm in (waiting, playing or just finished) */
+  room: RoomView | null;
+  wins: { table: number; wins: number }[];
+}
+
+export interface KitchenTicket {
+  /** the order round id */
+  id: string;
+  table: number;
+  code: string;
+  /** 1 = first order for the table, 2 = second round, … */
+  round: number;
+  placedAt: number;
+  acceptedAt: number | null;
+  readyAt: number | null;
+  note: string | null;
+  by: string | null;
+  /** longest dish prep time in the order */
+  targetMs: number;
+  status: "new" | "cooking" | "ready";
+  items: {
+    id: string;
+    menuId: string;
+    name: string;
+    qty: number;
+    isVeg: boolean;
+    station: import("./stations").StationId;
+    doneAt: number | null;
+  }[];
+}
+
+export interface KitchenView {
+  now: number;
+  tickets: KitchenTicket[];
+  servedToday: number;
+  avgCookMs: number | null;
+  soldOut: string[];
+  menu: { id: string; name: string; station: import("./stations").StationId }[];
+}
+
+/** What a table looks like from the counter. */
+export type FloorStatus = "free" | "seated" | "ordered" | "cooking" | "ready" | "eating" | "bill" | "cleaning";
+
+export interface CounterTable {
+  table: number;
+  status: FloorStatus;
+  /** when this table entered its current status (epoch ms) */
+  since: number;
+  rounds: number;
+  items: number;
+  /** grand total incl. GST, rupees */
+  total: number;
+  subtotal: number;
+  gst: number;
+  lines: { name: string; qty: number; price: number }[];
+  billRequestedAt: number | null;
+  paidAt: number | null;
+  payment: { method: PayMethod; amount: number; mode: "test" } | null;
+  /** waiter / water / plates … that nobody has handled yet */
+  requests: { kind: string; at: number }[];
+  /** orders waiting at the pass for a waiter */
+  readyRounds: string[];
+}
+
+export interface CounterOrder {
+  roundId: string;
+  table: number;
+  placedAt: number;
+  name: string;
+  qty: number;
+  more: number;
+  image: string;
+  status: "new" | "cooking" | "ready" | "served";
+}
+
+export interface CounterView {
+  now: number;
+  tables: CounterTable[];
+  recent: CounterOrder[];
+  today: {
+    sales: number;
+    orders: number;
+    tablesServed: number;
+    avgBill: number | null;
+    /** paid sales per hour for the last 6 hours, oldest first */
+    hourly: { hour: number; sales: number }[];
+    lastPayment: { table: number; method: PayMethod; amount: number; at: number } | null;
+  };
+  /** orders in the kitchen right now */
+  kitchen: { new: number; cooking: number; ready: number };
+}

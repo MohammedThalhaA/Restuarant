@@ -1,0 +1,321 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { Bell, ChefHat, LogOut, Maximize, Minimize, Search, Volume2, VolumeX } from "lucide-react";
+import type { KitchenTicket, KitchenView } from "@/lib/api-types";
+import { createOrder } from "@/lib/order";
+import type { StationId } from "@/lib/stations";
+import { STATIONS } from "@/lib/stations";
+import { chime } from "@/lib/chime";
+import { useLive, useServerNow } from "@/lib/use-live";
+import { Ticket } from "./Ticket";
+
+const MIN = 60_000;
+const clockFmt = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit" });
+const dayFmt = new Intl.DateTimeFormat("en-IN", { weekday: "short", day: "numeric", month: "short" });
+
+export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
+  const live = useLive<KitchenView>("/api/kitchen", 2000);
+  const now = useServerNow(live.offset);
+  const k = live.data;
+  const [station, setStation] = useState<StationId | "all">("all");
+  const [busy, setBusy] = useState(false);
+  const [sound, setSound] = useState(true);
+  const [full, setFull] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [stockQuery, setStockQuery] = useState("");
+  const [freshIds, setFreshIds] = useState<Set<string>>(new Set());
+  const seen = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    if (live.error === "Staff only") onSignedOut();
+  }, [live.error, onSignedOut]);
+
+  // detect brand-new orders → chime + toast + highlight for 60 s
+  useEffect(() => {
+    if (!k) return;
+    const ids = new Set(k.tickets.map((t) => t.id));
+    if (seen.current) {
+      const added = k.tickets.filter((t) => !seen.current!.has(t.id) && t.status === "new");
+      if (added.length) {
+        const t = added[0];
+        setToast(`New order — Table ${t.table} · ${t.items.reduce((n, i) => n + i.qty, 0)} items`);
+        setFreshIds((s) => new Set([...s, ...added.map((a) => a.id)]));
+        if (sound) chime();
+        setTimeout(() => setFreshIds((s) => new Set([...s].filter((id) => !added.some((a) => a.id === id)))), 60_000);
+      }
+    }
+    seen.current = ids;
+  }, [k, sound]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    const onFs = () => setFull(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
+  }, []);
+
+  const act = useCallback(
+    async (action: string, roundId: string, itemId?: string) => {
+      setBusy(true);
+      try {
+        await live.post("/api/kitchen", { action, roundId, itemId });
+      } catch (e) {
+        setToast(e instanceof Error ? e.message : "Something went wrong");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [live],
+  );
+
+  const setAvailable = async (menuId: string, available: boolean) => {
+    try {
+      await live.post("/api/kitchen/availability", { menuId, available });
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : "Couldn't update the menu");
+    }
+  };
+
+  const tickets = useMemo(() => k?.tickets ?? [], [k]);
+  const inStation = (t: KitchenTicket) => station === "all" || t.items.some((i) => i.station === station);
+  const visible = tickets.filter(inStation);
+  const cols = {
+    new: visible.filter((t) => t.status === "new"),
+    cooking: visible.filter((t) => t.status === "cooking"),
+    ready: visible.filter((t) => t.status === "ready"),
+  };
+  const lateCount = tickets.filter((t) => t.status === "cooking" && t.acceptedAt && now - t.acceptedAt > t.targetMs).length;
+
+  // "To cook now": every dish not done yet in New + Cooking, added up
+  const toCook = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const t of tickets) {
+      if (t.status === "ready") continue;
+      for (const i of t.items) if (!i.doneAt && (station === "all" || i.station === station)) m.set(i.name, (m.get(i.name) ?? 0) + i.qty);
+    }
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }, [tickets, station]);
+
+  const soldOut = new Set(k?.soldOut ?? []);
+  const stock = (k?.menu ?? [])
+    .filter((m) => m.name.toLowerCase().includes(stockQuery.trim().toLowerCase()))
+    .sort((a, b) => Number(soldOut.has(b.id)) - Number(soldOut.has(a.id)) || a.name.localeCompare(b.name));
+  const waiterFor = (table: number) => createOrder(table).waiter.name;
+  const cookingNow = cols.cooking.length > 0;
+
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden bg-backdrop text-ink">
+      {/* ---------- header with the brand curve ---------- */}
+      <header className="relative h-[132px] shrink-0">
+        <svg className="absolute inset-0 h-full w-full" viewBox="0 0 1440 132" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="kitchenG" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#EAF4DC" />
+              <stop offset="1" stopColor="#D3E8BB" />
+            </linearGradient>
+          </defs>
+          <path d="M0 0 H1440 V92 Q720 150 0 92 Z" fill="url(#kitchenG)" />
+          <path d="M-20 60 C 300 10, 520 110, 820 50 S 1260 20, 1460 70" fill="none" stroke="#fff" strokeWidth="1.5" opacity=".6" />
+        </svg>
+
+        <div className="absolute inset-x-7 top-[18px] flex items-center gap-4">
+          <div className="grid size-12 place-items-center rounded-full bg-white text-leaf-600 shadow-soft">
+            <ChefHat className="size-[22px]" />
+          </div>
+          <div className="shrink-0 whitespace-nowrap">
+            <h1 className="text-[22px] leading-tight font-extrabold tracking-tight">Kitchen</h1>
+            <p className="text-[12.5px] font-semibold text-ink/55">Live orders</p>
+          </div>
+
+          <nav className="no-scrollbar ml-3 flex min-w-0 flex-1 gap-1.5 overflow-x-auto" aria-label="Stations">
+            {[{ id: "all" as const, name: "All stations" }, ...STATIONS].map((s) => {
+              const count = s.id === "all" ? tickets.length : tickets.filter((t) => t.items.some((i) => i.station === s.id)).length;
+              const on = station === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setStation(s.id)}
+                  aria-pressed={on}
+                  className={`flex h-10 shrink-0 items-center gap-2 rounded-full border px-3.5 text-[13px] font-bold whitespace-nowrap ${
+                    on ? "border-ink bg-ink text-white" : "border-white bg-white/70 text-ink/70"
+                  }`}
+                >
+                  {s.name}
+                  <b className={`rounded-full px-2 py-0.5 text-[11.5px] ${on ? "bg-white/20" : "bg-surface text-ink"}`}>{count}</b>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="ml-auto flex shrink-0 items-center gap-3">
+            <div className="text-right">
+              <b className="block text-[24px] leading-none font-extrabold tracking-tight">{clockFmt.format(now)}</b>
+              <span className="text-[11.5px] font-semibold text-muted">{dayFmt.format(now)}</span>
+            </div>
+            <RoundBtn label={sound ? "Mute new-order sound" : "Turn on new-order sound"} onClick={() => { setSound((s) => !s); if (!sound) chime(); }}>
+              {sound ? <Volume2 className="size-[19px]" /> : <VolumeX className="size-[19px]" />}
+            </RoundBtn>
+            <RoundBtn
+              label={full ? "Exit full screen" : "Full screen"}
+              onClick={() => (document.fullscreenElement ? void document.exitFullscreen() : void document.documentElement.requestFullscreen())}
+            >
+              {full ? <Minimize className="size-[18px]" /> : <Maximize className="size-[18px]" />}
+            </RoundBtn>
+            <RoundBtn
+              label="Sign out"
+              onClick={() => void fetch("/api/staff", { method: "DELETE" }).then(onSignedOut)}
+            >
+              <LogOut className="size-[18px]" />
+            </RoundBtn>
+            <div className="size-16 overflow-hidden rounded-full border-4 border-white bg-white shadow-soft">
+              <video
+                key={cookingNow ? "cooking" : "idle"}
+                src={cookingNow ? "/mascot/cooking.mp4" : "/mascot/idle.mp4"}
+                autoPlay muted loop playsInline aria-hidden="true"
+                className="size-full scale-110 object-cover"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="absolute inset-x-7 bottom-2.5 flex gap-2.5">
+          <Stat n={cols.new.length} color="bg-ink" label="New" sub="waiting to start" />
+          <Stat n={cols.cooking.length} color="bg-spice" label="Cooking" />
+          <Stat n={cols.ready.length} color="bg-leaf-500" label="Ready" sub="for waiters" />
+          <Stat n={lateCount} color="bg-nonveg" label="Running late" />
+          <Stat n={k?.avgCookMs ? Math.round(k.avgCookMs / MIN) : "–"} color="bg-sky !text-ink" label="min avg. cook time" />
+          <Stat n={k?.servedToday ?? 0} color="bg-butter !text-ink" label="served today" />
+        </div>
+      </header>
+
+      {/* ---------- board ---------- */}
+      <main className="grid min-h-0 flex-1 grid-cols-[1fr_1fr_1fr_300px] gap-[18px] px-7 pt-3.5">
+        <Column title="New" count={cols.new.length} badge="bg-ink" hint="Oldest first" empty="No new orders — waiting for customers…">
+          {cols.new.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={freshIds.has(t.id)} waiterName={waiterFor(t.table)} />)}
+        </Column>
+        <Column title="Cooking" count={cols.cooking.length} badge="bg-spice" hint="Tap a dish when it's done" empty="Nothing cooking. Start an order from New.">
+          {cols.cooking.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={false} waiterName={waiterFor(t.table)} />)}
+        </Column>
+        <Column title="Ready" count={cols.ready.length} badge="bg-leaf-500" hint="The table and waiter see it instantly" empty="Ready orders wait here for the waiter.">
+          {cols.ready.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={false} waiterName={waiterFor(t.table)} />)}
+        </Column>
+
+        {/* sidebar */}
+        <aside className="flex min-h-0 flex-col gap-3.5 pb-5">
+          <section className="rounded-[24px] bg-white p-4 shadow-soft">
+            <h3 className="flex items-center justify-between text-[15.5px] font-extrabold">
+              To cook now <span className="text-[11px] font-semibold text-muted">all open orders</span>
+            </h3>
+            {toCook.length === 0 ? (
+              <p className="py-4 text-center text-[12.5px] font-semibold text-muted">All caught up 🎉</p>
+            ) : (
+              <ul className="mt-2 max-h-[260px] overflow-y-auto">
+                {toCook.map(([name, qty]) => (
+                  <li key={name} className="flex items-center gap-2.5 border-b border-dashed border-ink/8 py-1.5 text-[13.5px] font-semibold last:border-0">
+                    <b className={`grid h-7 min-w-[34px] place-items-center rounded-[10px] font-extrabold ${qty >= 3 ? "bg-spice text-white" : "bg-surface"}`}>{qty}</b>
+                    {name}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="flex min-h-0 flex-1 flex-col rounded-[24px] bg-white p-4 shadow-soft">
+            <h3 className="flex items-center justify-between text-[15.5px] font-extrabold">
+              Menu availability <span className="text-[11px] font-semibold text-muted">tap to switch off</span>
+            </h3>
+            <label className="mt-2.5 flex h-9 items-center gap-2 rounded-full bg-surface px-3">
+              <Search className="size-3.5 text-muted" />
+              <input value={stockQuery} onChange={(e) => setStockQuery(e.target.value)} placeholder="Find a dish" className="h-full flex-1 bg-transparent text-[12.5px] outline-none" />
+            </label>
+            <ul className="mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
+              {stock.map((m) => {
+                const off = soldOut.has(m.id);
+                return (
+                  <li key={m.id} className="flex items-center gap-2 text-[13px] font-bold">
+                    <span className={`flex-1 truncate ${off ? "text-muted line-through" : ""}`}>{m.name}</span>
+                    {off && <b className="rounded-full bg-[#fdecea] px-2 py-0.5 text-[10px] font-extrabold text-nonveg">SOLD OUT</b>}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={!off}
+                      aria-label={`${m.name} available`}
+                      onClick={() => void setAvailable(m.id, off)}
+                      className={`relative h-[22px] w-10 shrink-0 rounded-full transition-colors ${off ? "bg-ink/15" : "bg-leaf-500"}`}
+                    >
+                      <span className={`absolute top-[3px] size-4 rounded-full bg-white transition-[left] ${off ? "left-[3px]" : "left-[21px]"}`} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-2 text-[11px] font-semibold text-muted">Switched-off dishes disappear from customers&apos; menus instantly.</p>
+          </section>
+        </aside>
+      </main>
+
+      <div className="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center" aria-live="assertive">
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              initial={{ y: 30, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 20, opacity: 0 }}
+              className="flex items-center gap-2.5 rounded-full bg-ink py-2 pr-5 pl-2 text-[14px] font-bold text-white shadow-nav"
+            >
+              <span className="grid size-8 place-items-center rounded-full bg-leaf-500"><Bell className="size-4" /></span>
+              {toast}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+      {live.error && live.error !== "Staff only" && (
+        <p className="fixed top-3 left-1/2 -translate-x-1/2 rounded-full bg-nonveg px-4 py-1.5 text-[12px] font-bold text-white">{live.error} — retrying…</p>
+      )}
+    </div>
+  );
+}
+
+function Column({ title, count, badge, hint, empty, children }: { title: string; count: number; badge: string; hint: string; empty: string; children: React.ReactNode[] }) {
+  return (
+    <section className="flex min-h-0 flex-col">
+      <div className="mb-3 flex items-center gap-2.5">
+        <h2 className="text-[17px] font-extrabold">{title}</h2>
+        <span className={`rounded-full px-2.5 py-0.5 text-[12px] font-extrabold text-white ${badge}`}>{count}</span>
+        <span className="ml-auto truncate text-[11.5px] font-semibold text-muted">{hint}</span>
+      </div>
+      <div className="no-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto pb-5">
+        <AnimatePresence initial={false} mode="popLayout">{children}</AnimatePresence>
+        {children.length === 0 && (
+          <p className="rounded-[24px] border-2 border-dashed border-ink/10 p-6 text-center text-[12.5px] font-semibold text-muted">{empty}</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Stat({ n, color, label, sub }: { n: number | string; color: string; label: string; sub?: string }) {
+  return (
+    <span className="flex items-center gap-2.5 rounded-full bg-white py-1.5 pr-4 pl-1.5 text-[13px] font-bold shadow-soft">
+      <i className={`grid size-[30px] place-items-center rounded-full text-[14px] font-extrabold text-white not-italic ${color}`}>{n}</i>
+      {label}
+      {sub && <small className="font-semibold text-muted">· {sub}</small>}
+    </span>
+  );
+}
+
+function RoundBtn({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" aria-label={label} title={label} onClick={onClick} className="grid size-11 place-items-center rounded-full bg-white shadow-soft transition active:scale-95">
+      {children}
+    </button>
+  );
+}
