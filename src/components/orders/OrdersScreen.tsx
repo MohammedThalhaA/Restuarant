@@ -9,7 +9,7 @@ import type { MascotState } from "@/components/mascot/mascot";
 import { useMascot } from "@/components/mascot/useMascot";
 import type { TableView } from "@/lib/api-types";
 import type { OrderStage } from "@/lib/order";
-import { STAGE_COPY, billOf, createOrder } from "@/lib/order";
+import { STAGE_COPY, billOf, createOrder, stageOf } from "@/lib/order";
 import { useLive, useServerNow } from "@/lib/use-live";
 import { BillCard } from "./BillCard";
 import { CurvedHero } from "./CurvedHero";
@@ -35,19 +35,6 @@ const MASCOT_PILL: Partial<Record<MascotState, string>> = {
   sleep: "is taking a quick nap",
 };
 
-const STAGE_DURATION_MS: Partial<Record<OrderStage, number>> = {
-  placed: 8_000,
-  cooking: 10_000,
-  ready: 6_000,
-};
-
-const STAGE_TO_ITEM: Record<OrderStage, "queued" | "cooking" | "ready" | "served"> = {
-  placed: "queued",
-  cooking: "cooking",
-  ready: "ready",
-  served: "served",
-};
-
 export function OrdersScreen({ table, mascotClips }: { table: number; mascotClips: readonly MascotState[] }) {
   const live = useLive<TableView>(`/api/tables/${table}`);
   const now = useServerNow(live.offset);
@@ -56,37 +43,15 @@ export function OrdersScreen({ table, mascotClips }: { table: number; mascotClip
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
-  // Local stage simulation decoupled from /kitchen and /counter so Chef Arjun's animations
-  // can be tested directly on the customer screen (auto-advances on a timer, or tap Chef Arjun).
-  const [localStage, setLocalStage] = useState<OrderStage>("placed");
-
-  // All items across order rounds, with statuses driven by localStage for standalone testing.
-  const rawItems = useMemo(() => (view?.rounds ?? []).flatMap((r) => r.items), [view]);
-  const hasOrder = rawItems.length > 0;
-  const stage: OrderStage = hasOrder ? localStage : "placed";
-  const items = useMemo(
-    () => rawItems.map((it) => ({ ...it, status: STAGE_TO_ITEM[stage] })),
-    [rawItems, stage],
-  );
+  // All items across order rounds. Statuses come from the kitchen (via the server, polled every 2 s);
+  // the times are used for the countdown.
+  const items = useMemo(() => (view?.rounds ?? []).flatMap((r) => r.items), [view]);
+  const hasOrder = items.length > 0;
+  const stage: OrderStage = hasOrder ? stageOf(items) : "placed";
   const bill = useMemo(() => billOf(items), [items]);
   const paid = Boolean(view?.paidAt);
   const waiterCalled = Boolean(view?.lastWaiterCallAt && now - view.lastWaiterCallAt < 60_000);
   const waiterFirstName = meta.waiter.name.split(" ")[0];
-
-  // Auto-advance through Placed → Cooking → Ready → Served on a timer while an order is active.
-  useEffect(() => {
-    if (!hasOrder) return;
-    const ms = STAGE_DURATION_MS[localStage];
-    if (!ms) return;
-    const next: OrderStage = localStage === "placed" ? "cooking" : localStage === "cooking" ? "ready" : "served";
-    const id = setTimeout(() => setLocalStage(next), ms);
-    return () => clearTimeout(id);
-  }, [hasOrder, localStage]);
-
-  const stepStage = () => {
-    const order: OrderStage[] = ["placed", "cooking", "ready", "served"];
-    setLocalStage((s) => order[(order.indexOf(s) + 1) % order.length]);
-  };
 
   // Countdown: until the slowest dish that isn't ready yet is ready.
   const eta = useMemo(() => {
@@ -104,12 +69,8 @@ export function OrdersScreen({ table, mascotClips }: { table: number; mascotClip
   const [seen, setSeen] = useState<{ stage: OrderStage; rounds: number } | null>(null);
   if (view && (!seen || seen.stage !== stage || seen.rounds !== roundCount)) {
     if (seen) {
-      if (roundCount > seen.rounds) {
-        setLocalStage("placed");
-        mascot.play("celebrate");
-      } else if (stage === "ready" && seen.stage !== "ready") {
-        mascot.play("serving");
-      }
+      if (roundCount > seen.rounds) mascot.play("celebrate");
+      else if (stage === "ready" && seen.stage !== "ready") mascot.play("serving");
     }
     setSeen({ stage, rounds: roundCount });
   }
@@ -160,7 +121,6 @@ export function OrdersScreen({ table, mascotClips }: { table: number; mascotClip
           mascotState={mascot.state}
           mascotClips={mascotClips}
           onMascotOneShotEnd={mascot.finish}
-          onChefTap={hasOrder ? stepStage : undefined}
         />
 
         <div className="space-y-6 px-4 pt-2">
