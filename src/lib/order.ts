@@ -39,6 +39,12 @@ export interface Order {
 
 export const GST_RATE = 0.05;
 
+export interface DiscountInput {
+  type: "percent" | "flat";
+  value: number;
+  reason?: string;
+}
+
 /** Overall stage of an order, derived from its items. */
 export function stageOf(items: OrderItem[]): OrderStage {
   if (items.length === 0) return "placed";
@@ -48,10 +54,21 @@ export function stageOf(items: OrderItem[]): OrderStage {
   return "placed";
 }
 
-export function billOf(items: OrderItem[]) {
+export function billOf(items: { qty: number; price: number }[], serviceChargePct = 0, discount?: DiscountInput | null) {
   const subtotal = items.reduce((sum, i) => sum + i.qty * i.price, 0);
   const gst = Math.round(subtotal * GST_RATE * 100) / 100;
-  return { subtotal, gst, total: subtotal + gst, count: items.reduce((n, i) => n + i.qty, 0) };
+  const serviceCharge = Math.round(subtotal * (Math.max(0, serviceChargePct) / 100) * 100) / 100;
+  const gross = subtotal + gst + serviceCharge;
+  let discountAmount = 0;
+  if (discount && discount.value > 0) {
+    discountAmount =
+      discount.type === "percent"
+        ? Math.round(subtotal * (Math.min(100, discount.value) / 100) * 100) / 100
+        : Math.round(discount.value * 100) / 100;
+    discountAmount = Math.min(gross, Math.max(0, discountAmount));
+  }
+  const total = Math.max(0, Math.round((gross - discountAmount) * 100) / 100);
+  return { subtotal, gst, serviceCharge, discountAmount, total, count: items.reduce((n, i) => n + i.qty, 0) };
 }
 
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });

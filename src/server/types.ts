@@ -46,6 +46,7 @@ export interface StoredTable {
   billRequestedAt: number | null;
   paidAt: number | null;
   payment: { method: PayMethod; amount: number; mode: "test" } | null;
+  discount?: { type: "percent" | "flat"; value: number; reason?: string } | null;
   rating: { stars: number; comment: string } | null;
   requests: StoredRequest[];
 }

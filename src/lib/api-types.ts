@@ -24,9 +24,18 @@ export interface LiveItem {
 
 export interface LiveRound {
   id: string;
+  code: string;
   placedAt: number;
   by?: string;
+  note?: string;
   items: LiveItem[];
+}
+
+export interface BillDiscount {
+  type: "percent" | "flat";
+  value: number;
+  amount: number;
+  reason?: string;
 }
 
 export type PayMethod = "upi" | "card" | "cash";
@@ -44,6 +53,7 @@ export interface TableView {
   lastWaiterCallAt: number | null;
   shop: ShopReceiptSettings;
   customerName: string;
+  discount: BillDiscount | null;
 }
 
 export interface RoomPlayer {
@@ -124,6 +134,14 @@ export interface KitchenView {
 /** What a table looks like from the counter. */
 export type FloorStatus = "free" | "seated" | "ordered" | "cooking" | "ready" | "eating" | "bill" | "cleaning";
 
+export interface CounterRound {
+  id: string;
+  code: string;
+  placedAt: number;
+  status: "new" | "cooking" | "ready" | "served";
+  items: { id: string; menuId: string; name: string; qty: number; price: number }[];
+}
+
 export interface CounterTable {
   table: number;
   sessionId: string;
@@ -133,11 +151,14 @@ export interface CounterTable {
   since: number;
   rounds: number;
   items: number;
-  /** grand total incl. GST, rupees */
+  /** grand total incl. GST & service charge minus discount, rupees */
   total: number;
   subtotal: number;
   gst: number;
+  serviceCharge: number;
+  discount: BillDiscount | null;
   lines: { name: string; qty: number; price: number }[];
+  activeRounds: CounterRound[];
   billRequestedAt: number | null;
   paidAt: number | null;
   payment: { method: PayMethod; amount: number; mode: "test" } | null;
@@ -174,4 +195,24 @@ export interface CounterView {
   };
   /** orders in the kitchen right now */
   kitchen: { new: number; cooking: number; ready: number };
+  /** orderable dishes so the counter can add items to a table */
+  menu: { id: string; name: string; price: number }[];
+}
+
+export interface ReportsView {
+  now: number;
+  dayLabel: string;
+  summary: {
+    sales: number;
+    subtotal: number;
+    gst: number;
+    serviceCharge: number;
+    discount: number;
+    orders: number;
+    tablesServed: number;
+    avgBill: number | null;
+  };
+  byPayment: { method: PayMethod; count: number; amount: number }[];
+  byItem: { menuId: string; name: string; qty: number; revenue: number }[];
+  hourly: { hour: number; sales: number }[];
 }

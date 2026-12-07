@@ -101,6 +101,18 @@ export function ThermalBillPreview({ bill }: { bill: ThermalBillData }) {
           <span>SGST ({halfRate}%)</span>
           <span className="tabular-nums">{fmtMoney(bill.sgst)}</span>
         </div>
+        {bill.serviceCharge > 0 && (
+          <div className="flex justify-between">
+            <span>SERVICE CHG ({bill.serviceChargePct}%)</span>
+            <span className="tabular-nums">{fmtMoney(bill.serviceCharge)}</span>
+          </div>
+        )}
+        {bill.discount && bill.discount.amount > 0 && (
+          <div className="flex justify-between font-bold">
+            <span>DISCOUNT{bill.discount.type === "percent" ? ` (${bill.discount.value}%)` : ""}</span>
+            <span className="tabular-nums">-{fmtMoney(bill.discount.amount)}</span>
+          </div>
+        )}
       </div>
 
       <div className="my-2 flex items-baseline justify-between border-y-2 border-[#141414] py-2 font-extrabold">
@@ -131,7 +143,6 @@ export function ThermalBillPreview({ bill }: { bill: ThermalBillData }) {
 
       {/* Footer */}
       <div className="mt-4 text-center">
-        <p className="text-[11px] font-extrabold tracking-wide">THANK YOU, VISIT AGAIN!</p>
         <div className="my-2 flex items-center justify-center gap-2.5">
           <span className="h-px w-10 bg-[#141414]" />
           <span className="text-[11px]">★</span>

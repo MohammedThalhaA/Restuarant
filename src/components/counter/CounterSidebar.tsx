@@ -4,13 +4,14 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion } from "motion/react";
-import { LayoutDashboard, LogOut, Maximize, Minimize, QrCode, UtensilsCrossed } from "lucide-react";
+import { BarChart3, LayoutDashboard, LogOut, Maximize, Minimize, QrCode, UtensilsCrossed } from "lucide-react";
 import { RESTAURANT } from "@/lib/restaurant";
 
 const NAV: { href: string; label: string; icon: typeof LayoutDashboard }[] = [
   { href: "/counter", label: "Dashboard", icon: LayoutDashboard },
   { href: "/counter/tables", label: "Tables & QR", icon: QrCode },
   { href: "/counter/menu", label: "Menu", icon: UtensilsCrossed },
+  { href: "/counter/reports", label: "Reports", icon: BarChart3 },
 ];
 
 /**
@@ -30,20 +31,22 @@ export function CounterSidebar({ onSignedOut }: { onSignedOut: () => void }) {
   }, []);
 
   return (
-    <aside className="relative flex w-[190px] shrink-0 flex-col overflow-hidden rounded-r-[28px] bg-gradient-to-b from-[#262626] to-ink px-3.5 pt-8 pb-5 text-white print:hidden">
-      <span aria-hidden="true" className="absolute bottom-40 -left-10 size-56 rounded-full bg-white/[.04]" />
-      <span aria-hidden="true" className="absolute -top-16 -right-16 size-40 rounded-full bg-leaf-500/10 blur-2xl" />
-      <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }} className="mb-10 text-center">
-        <svg className="mx-auto mb-2 size-[52px] text-[#9fd35a] drop-shadow-[0_6px_14px_rgb(159_211_90/0.35)]" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
+    <aside className="relative flex w-full shrink-0 flex-row items-center justify-between gap-2 overflow-hidden bg-gradient-to-b from-[#262626] to-ink px-3.5 py-3 text-white md:w-[190px] md:flex-col md:items-stretch md:justify-start md:rounded-r-[28px] md:pt-8 md:pb-5 print:hidden">
+      <span aria-hidden="true" className="hidden md:block absolute bottom-40 -left-10 size-56 rounded-full bg-white/[.04]" />
+      <span aria-hidden="true" className="hidden md:block absolute -top-16 -right-16 size-40 rounded-full bg-leaf-500/10 blur-2xl" />
+      <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }} className="flex items-center gap-2 md:mb-10 md:block md:text-center">
+        <svg className="size-8 text-[#9fd35a] drop-shadow-[0_6px_14px_rgb(159_211_90/0.35)] md:mx-auto md:mb-2 md:size-[52px]" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
           <path d="M6 34h36" />
           <path d="M10 34a14 14 0 0 1 28 0" />
           <path d="M24 14v-4M21 10h6" />
         </svg>
-        <b className="block text-[19px] leading-tight font-extrabold tracking-tight">{RESTAURANT.name}</b>
-        <small className="text-[11px] font-semibold text-white/55">Counter</small>
+        <div>
+          <b className="block text-[15px] leading-tight font-extrabold tracking-tight md:text-[19px]">{RESTAURANT.name}</b>
+          <small className="hidden text-[11px] font-semibold text-white/55 md:block">Counter</small>
+        </div>
       </motion.div>
 
-      <nav className="flex flex-col gap-1.5 text-[14px] font-semibold">
+      <nav className="no-scrollbar flex flex-row gap-1 overflow-x-auto text-[13px] font-semibold md:flex-col md:gap-1.5 md:text-[14px]">
         {NAV.map(({ href, label, icon: Icon }, i) => {
           const active = path === href;
           return (
@@ -68,7 +71,7 @@ export function CounterSidebar({ onSignedOut }: { onSignedOut: () => void }) {
         })}
       </nav>
 
-      <div className="relative mt-auto rounded-[20px] border border-white/10 bg-white/[.08] p-4 text-center">
+      <div className="relative hidden rounded-[20px] border border-white/10 bg-white/[.08] p-4 text-center md:mt-auto md:block">
         <span className="mx-auto mb-2 flex w-fit items-center gap-1.5 rounded-full bg-leaf-500/15 px-2.5 py-1 text-[10.5px] font-bold text-[#b6e07a]">
           <i className="size-1.5 animate-pulse-dot rounded-full bg-[#9fd35a]" /> Live
         </span>

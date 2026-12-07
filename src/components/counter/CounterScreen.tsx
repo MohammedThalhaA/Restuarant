@@ -107,11 +107,11 @@ export function CounterScreen() {
   }
 
   return (
-    <div className="flex min-w-0 flex-1 overflow-hidden">
+    <div className="flex min-w-0 flex-1 xl:overflow-hidden">
 
       {/* ---------- main ---------- */}
-      <main className="flex min-w-0 flex-1 flex-col gap-4 py-6 pr-6 pl-9">
-        <header className="flex shrink-0 items-start gap-4">
+      <main className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-5 sm:px-6 xl:overflow-hidden xl:py-6 xl:pr-6 xl:pl-9">
+        <header className="flex shrink-0 flex-wrap items-start gap-4">
           <div className="rise min-w-0">
             <h1 className="text-[25px] leading-tight font-extrabold tracking-tight">{greeting(new Date(now))}!</h1>
             <p className="mt-1 truncate text-[13.5px] font-medium text-muted">
@@ -155,7 +155,7 @@ export function CounterScreen() {
           </div>
         </header>
 
-        <section className="grid min-h-0 flex-1 grid-cols-[1fr_360px] gap-5 2xl:grid-cols-[1fr_440px]">
+        <section className="grid min-h-0 flex-1 grid-cols-1 gap-5 xl:grid-cols-[1fr_360px] 2xl:grid-cols-[1fr_440px]">
           <div className="rise relative grid min-h-0" style={{ "--i": 2 } as CSSProperties}>
             <Floor view={v} now={now} selected={shownNo} onSelect={setPicked} />
             {attention.length > 0 && !bellOpen && (
@@ -174,7 +174,7 @@ export function CounterScreen() {
           </div>
         </section>
 
-        <section className="rise grid h-[200px] shrink-0 grid-cols-[250px_1fr_400px] gap-4 2xl:grid-cols-[300px_1fr_440px] 2xl:gap-[18px]" style={{ "--i": 5 } as CSSProperties}>
+        <section className="rise grid shrink-0 grid-cols-1 gap-4 lg:grid-cols-[250px_1fr_400px] xl:h-[200px] 2xl:grid-cols-[300px_1fr_440px] 2xl:gap-[18px]" style={{ "--i": 5 } as CSSProperties}>
           <TableOverview counts={counts} />
           <div className="lift min-w-0 rounded-3xl border border-white bg-white/90 px-5 py-[18px] shadow-soft">
             <div className="flex items-center">
@@ -188,7 +188,7 @@ export function CounterScreen() {
               })}
             </div>
           </div>
-          <SettleCard t={shown} shop={v.shop} now={now} onPay={pay} onCleaned={cleaned} />
+          <SettleCard t={shown} shop={v.shop} menu={v.menu} now={now} onPay={pay} onCleaned={cleaned} onAction={post} />
         </section>
       </main>
 
@@ -483,16 +483,32 @@ function ShopSettingsModal({
             </label>
           </div>
 
-          <label className="block">
-            <span className="mb-1 block font-bold text-ink/80">GSTIN (optional)</span>
-            <input
-              type="text"
-              value={form.gstin}
-              onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })}
-              placeholder="29ABCDE1234F1Z5"
-              className="h-10 w-full rounded-xl border border-line bg-surface px-3 font-semibold uppercase outline-none focus:border-ink focus:bg-white"
-            />
-          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="mb-1 block font-bold text-ink/80">GSTIN (optional)</span>
+              <input
+                type="text"
+                value={form.gstin}
+                onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })}
+                placeholder="29ABCDE1234F1Z5"
+                className="h-10 w-full rounded-xl border border-line bg-surface px-3 font-semibold uppercase outline-none focus:border-ink focus:bg-white"
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block font-bold text-ink/80">Service Charge (%)</span>
+              <input
+                type="number"
+                min={0}
+                max={25}
+                step="0.5"
+                value={form.serviceChargePct}
+                onChange={(e) => setForm({ ...form, serviceChargePct: Number(e.target.value) })}
+                placeholder="5"
+                className="h-10 w-full rounded-xl border border-line bg-surface px-3 font-semibold outline-none focus:border-ink focus:bg-white"
+              />
+            </label>
+          </div>
         </div>
 
         <div className="flex gap-2 border-t border-line bg-surface px-6 py-4">

@@ -3,14 +3,15 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, Banknote, CreditCard, Download, FlaskConical, Loader2, ReceiptText, Smartphone, Star } from "lucide-react";
+import { ArrowLeft, Banknote, CreditCard, Download, FlaskConical, Loader2, ReceiptText, Smartphone, Star, Users } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
+import { SplitBillModal } from "@/components/SplitBillModal";
 import { ThermalBillPreview } from "@/components/ThermalBillPreview";
 import { ChefMascot } from "@/components/mascot/ChefMascot";
 import type { MascotState } from "@/components/mascot/mascot";
 import { ChefAvatar } from "@/components/orders/ChefAvatar";
 import type { PayMethod, TableView } from "@/lib/api-types";
-import { GST_RATE, formatINR } from "@/lib/order";
+import { GST_RATE, billOf, formatINR } from "@/lib/order";
 import { buildThermalBillData, downloadThermalBillPng, type ThermalBillData } from "@/lib/thermal-bill";
 import { useLive } from "@/lib/use-live";
 
@@ -25,6 +26,7 @@ export function BillScreen({ table, mascotClips }: { table: number; mascotClips:
   const view = live.data;
   const [method, setMethod] = useState<PayMethod>("upi");
   const [paying, setPaying] = useState(false);
+  const [splitOpen, setSplitOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const lines = useMemo(() => {
@@ -38,9 +40,8 @@ export function BillScreen({ table, mascotClips }: { table: number; mascotClips:
     }
     return [...map.values()];
   }, [view]);
-  const subtotal = lines.reduce((s, l) => s + l.qty * l.price, 0);
-  const gst = Math.round(subtotal * GST_RATE * 100) / 100;
-  const total = subtotal + gst;
+  const serviceChargePct = view?.shop.serviceChargePct ?? 0;
+  const { subtotal, gst, serviceCharge, discountAmount, total } = billOf(lines, serviceChargePct, view?.discount);
 
   const pay = async () => {
     setPaying(true);
@@ -82,6 +83,8 @@ export function BillScreen({ table, mascotClips }: { table: number; mascotClips:
               lines,
               subtotal,
               gst,
+              serviceCharge,
+              discount: view.discount,
               total,
               paidAt: view.paidAt,
               payment: view.payment,
@@ -120,12 +123,37 @@ export function BillScreen({ table, mascotClips }: { table: number; mascotClips:
               <div className="mt-2 space-y-1 border-t border-ink/10 pt-3 text-[13px] text-ink/65">
                 <div className="flex justify-between"><span>Item total</span><span className="text-ink">{formatINR(subtotal)}</span></div>
                 <div className="flex justify-between"><span>GST ({Math.round(GST_RATE * 100)}%)</span><span className="text-ink">{formatINR(gst)}</span></div>
+                {serviceCharge > 0 && (
+                  <div className="flex justify-between"><span>Service charge ({serviceChargePct}%)</span><span className="text-ink">{formatINR(serviceCharge)}</span></div>
+                )}
+                {discountAmount > 0 && (
+                  <div className="flex justify-between font-semibold text-leaf-600">
+                    <span>Discount{view.discount?.type === "percent" ? ` (${view.discount.value}%)` : ""}</span>
+                    <span>-{formatINR(discountAmount)}</span>
+                  </div>
+                )}
               </div>
               <div className="mt-3 flex items-baseline justify-between">
                 <span className="text-[15px] font-bold">To pay</span>
                 <span className="text-[26px] font-extrabold tracking-tight">{formatINR(total)}</span>
               </div>
+              <button
+                type="button"
+                onClick={() => setSplitOpen(true)}
+                className="mt-3 flex h-10 w-full items-center justify-center gap-1.5 rounded-full bg-white text-[13px] font-bold text-ink shadow-xs"
+              >
+                <Users className="size-4 text-leaf-600" /> Split bill
+              </button>
             </section>
+            {splitOpen && (
+              <SplitBillModal
+                lines={lines}
+                serviceChargePct={serviceChargePct}
+                discount={view.discount}
+                grandTotal={total}
+                onClose={() => setSplitOpen(false)}
+              />
+            )}
 
             <section className="mt-5">
               <h2 className="mb-3 text-[17px] font-bold">Pay with</h2>

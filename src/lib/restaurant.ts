@@ -8,7 +8,10 @@ export interface ShopReceiptSettings {
   phone: string;
   gstin: string;
   billPrefix: string;
+  serviceChargePct: number;
 }
+
+const rawServiceCharge = Number(process.env.NEXT_PUBLIC_SERVICE_CHARGE_PCT ?? 5);
 
 export const DEFAULT_RECEIPT_SETTINGS: ShopReceiptSettings = {
   name: process.env.NEXT_PUBLIC_RESTAURANT_NAME ?? "ABC Restaurant",
@@ -17,9 +20,11 @@ export const DEFAULT_RECEIPT_SETTINGS: ShopReceiptSettings = {
   phone: process.env.NEXT_PUBLIC_RESTAURANT_PHONE ?? "",
   gstin: process.env.NEXT_PUBLIC_RESTAURANT_GSTIN ?? "",
   billPrefix: process.env.NEXT_PUBLIC_BILL_PREFIX ?? "ABC",
+  serviceChargePct: Number.isFinite(rawServiceCharge) ? Math.min(25, Math.max(0, rawServiceCharge)) : 5,
 };
 
 export function resolveReceiptSettings(override?: Partial<ShopReceiptSettings> | null): ShopReceiptSettings {
+  const sc = override?.serviceChargePct;
   return {
     name: override?.name?.trim() || DEFAULT_RECEIPT_SETTINGS.name,
     tagline: override?.tagline !== undefined ? override.tagline.trim() : DEFAULT_RECEIPT_SETTINGS.tagline,
@@ -27,6 +32,7 @@ export function resolveReceiptSettings(override?: Partial<ShopReceiptSettings> |
     phone: override?.phone !== undefined ? override.phone.trim() : DEFAULT_RECEIPT_SETTINGS.phone,
     gstin: override?.gstin !== undefined ? override.gstin.trim() : DEFAULT_RECEIPT_SETTINGS.gstin,
     billPrefix: override?.billPrefix?.trim() || DEFAULT_RECEIPT_SETTINGS.billPrefix,
+    serviceChargePct: typeof sc === "number" && Number.isFinite(sc) ? Math.min(25, Math.max(0, sc)) : DEFAULT_RECEIPT_SETTINGS.serviceChargePct,
   };
 }
 

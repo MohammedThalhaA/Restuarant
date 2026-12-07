@@ -184,7 +184,7 @@ export function HomeScreen({ table, initialMenu }: { table: number; initialMenu:
             <div className="min-w-0">
               <AnimatePresence mode="popLayout" initial={false}>
                 <motion.h2
-                  key={q ? `q-${q}` : (category?.id ?? "none")}
+                  key={q ? "search" : (category?.id ?? "none")}
                   initial={{ y: 10, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }}
                   exit={{ y: -10, opacity: 0 }}

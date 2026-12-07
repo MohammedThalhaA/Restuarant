@@ -1,4 +1,4 @@
-import type { PayMethod } from "./api-types";
+import type { BillDiscount, PayMethod } from "./api-types";
 import { GST_RATE } from "./order";
 import type { ShopReceiptSettings } from "./restaurant";
 
@@ -21,6 +21,9 @@ export interface ThermalBillData {
   subtotal: number;
   cgst: number;
   sgst: number;
+  serviceCharge: number;
+  serviceChargePct: number;
+  discount: BillDiscount | null;
   grandTotal: number;
   customerName: string;
   paid: boolean;
@@ -38,6 +41,8 @@ export function buildThermalBillData(input: {
   lines: { name: string; qty: number; price: number }[];
   subtotal: number;
   gst: number;
+  serviceCharge?: number;
+  discount?: BillDiscount | null;
   total: number;
   paidAt: number | null;
   payment: { method: PayMethod; amount: number } | null;
@@ -76,6 +81,9 @@ export function buildThermalBillData(input: {
     subtotal: input.subtotal,
     cgst,
     sgst,
+    serviceCharge: input.serviceCharge ?? 0,
+    serviceChargePct: input.shop.serviceChargePct ?? 0,
+    discount: input.discount ?? null,
     grandTotal,
     customerName: input.customerName || "Dine In Guest",
     paid: Boolean(input.paidAt && input.payment),
@@ -110,12 +118,14 @@ export function downloadThermalBillPng(bill: ThermalBillData) {
   H += bill.lines.length * 52; // item rows
   H += 32; // divider
   H += 3 * 36; // subtotal, cgst, sgst
+  if (bill.serviceCharge > 0) H += 36;
+  if (bill.discount && bill.discount.amount > 0) H += 36;
   H += 92; // grand total box
   H += 32; // divider
   H += 36; // customer name
   H += 32; // divider
   H += 72; // payment status + mode
-  H += 170; // thank you footer
+  H += 136; // thank you footer
 
   const canvas = document.createElement("canvas");
   canvas.width = W;
@@ -292,6 +302,11 @@ export function downloadThermalBillPng(bill: ThermalBillData) {
     [`CGST (${halfRate}%)`, fmtMoney(bill.cgst)],
     [`SGST (${halfRate}%)`, fmtMoney(bill.sgst)],
   ];
+  if (bill.serviceCharge > 0) totals.push([`SERVICE CHG (${bill.serviceChargePct}%)`, fmtMoney(bill.serviceCharge)]);
+  if (bill.discount && bill.discount.amount > 0) {
+    const lbl = bill.discount.type === "percent" ? `DISCOUNT (${bill.discount.value}%)` : "DISCOUNT";
+    totals.push([lbl, `-${fmtMoney(bill.discount.amount)}`]);
+  }
   for (const [k, v] of totals) {
     ctx.textAlign = "left";
     ctx.font = `500 19px ${MONO}`;
@@ -360,12 +375,8 @@ export function downloadThermalBillPng(bill: ThermalBillData) {
   ctx.fillText(bill.paymentMode, W - PAD, y);
   y += 46;
 
-  // Footer
+  // Footer (single Thank You / Visit Again)
   ctx.textAlign = "center";
-  ctx.font = `800 20px ${MONO}`;
-  ctx.fillText("THANK YOU, VISIT AGAIN!", cx, y);
-  y += 34;
-
   ctx.font = `700 18px ${SANS}`;
   ctx.fillText("★", cx, y + 6);
   ctx.lineWidth = 1.5;
@@ -504,6 +515,8 @@ export function printThermalBill(bill: ThermalBillData) {
     <tr><td>SUBTOTAL</td><td class="r">${fmtMoney(bill.subtotal)}</td></tr>
     <tr><td>CGST (${halfRate}%)</td><td class="r">${fmtMoney(bill.cgst)}</td></tr>
     <tr><td>SGST (${halfRate}%)</td><td class="r">${fmtMoney(bill.sgst)}</td></tr>
+    ${bill.serviceCharge > 0 ? `<tr><td>SERVICE CHG (${bill.serviceChargePct}%)</td><td class="r">${fmtMoney(bill.serviceCharge)}</td></tr>` : ""}
+    ${bill.discount && bill.discount.amount > 0 ? `<tr><td>DISCOUNT${bill.discount.type === "percent" ? ` (${bill.discount.value}%)` : ""}</td><td class="r">-${fmtMoney(bill.discount.amount)}</td></tr>` : ""}
   </table>
 
   <div class="grand"><span class="lbl">GRAND TOTAL</span><span class="amt">${fmtMoney(bill.grandTotal)}</span></div>
@@ -518,7 +531,6 @@ export function printThermalBill(bill: ThermalBillData) {
   <div class="pay-row"><span>Payment Mode</span><span class="bold">${esc(bill.paymentMode)}</span></div>
 
   <div class="c" style="margin-top:14px">
-    <div class="bold" style="font-size:11px">THANK YOU, VISIT AGAIN!</div>
     <div class="star"><span></span>★<span></span></div>
     <div class="ty">THANK YOU</div>
     <div class="visit">Visit Again!</div>

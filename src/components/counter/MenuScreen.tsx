@@ -174,7 +174,7 @@ export function MenuScreen() {
             </div>
             <div className="grid grid-cols-3 gap-3">
               <Fact icon={<Soup className="size-5" />} label="Dishes" value={v.counts.dishes} bg="linear-gradient(135deg,var(--color-leaf-500),var(--color-leaf-600))" />
-              <Fact icon={<Ban className="size-5" />} label="Sold out" value={v.counts.soldOut} bg="var(--color-spice)" onClick={() => setFilter("soldout")} />
+              <Fact icon={<Ban className="size-5" />} label="Sold out" value={soldOut.size} bg="var(--color-spice)" onClick={() => setFilter("soldout")} />
               <Fact icon={<EyeOff className="size-5" />} label="Hidden" value={v.counts.hidden} bg="var(--color-ink)" onClick={() => setFilter("hidden")} />
             </div>
           </section>

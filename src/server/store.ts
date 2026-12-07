@@ -8,7 +8,8 @@
 
 import { randomUUID } from "node:crypto";
 import type { ItemStatus } from "@/lib/order";
-import type { CounterOrder, CounterTable, CounterView, FloorStatus, KitchenTicket, KitchenView, LiveRound, PayMethod, TableView } from "@/lib/api-types";
+import type { BillDiscount, CounterOrder, CounterRound, CounterTable, CounterView, FloorStatus, KitchenTicket, KitchenView, LiveRound, PayMethod, ReportsView, TableView } from "@/lib/api-types";
+import { billOf } from "@/lib/order";
 import { resolveReceiptSettings, type ShopReceiptSettings } from "@/lib/restaurant";
 import { startOfDay, startOfHour } from "./clock";
 import { newCode, state } from "./db";
@@ -42,7 +43,7 @@ export function save() {}
 function freshTable(): StoredTable {
   return {
     sessionId: randomUUID(), openedAt: Date.now(), rounds: [],
-    billRequestedAt: null, paidAt: null, payment: null, rating: null, requests: [],
+    billRequestedAt: null, paidAt: null, payment: null, discount: null, rating: null, requests: [],
   };
 }
 
@@ -81,8 +82,10 @@ export function viewTable(table: number, now = Date.now()): TableView {
     const cookAt = r.acceptedAt ?? r.placedAt + EXPECTED_ACCEPT_MS;
     return {
       id: r.id,
+      code: r.id.slice(0, 4).toUpperCase(),
       placedAt: r.placedAt,
       by: r.by,
+      ...(r.note ? { note: r.note } : {}),
       items: r.items.flatMap((it) => {
         const m = findDish(it.menuId);
         if (!m) return [];
@@ -98,12 +101,17 @@ export function viewTable(table: number, now = Date.now()): TableView {
   });
   const waiterCalls = t.requests.filter((r) => r.kind === "waiter");
   const customerName = t.rounds.find((r) => r.by?.trim())?.by?.trim() || "Dine In Guest";
+  const shop = resolveReceiptSettings(state().settings.receipt);
+  const allLines = rounds.flatMap((r) => r.items);
+  const b = billOf(allLines, shop.serviceChargePct, t.discount);
+  const discount: BillDiscount | null = t.discount && b.discountAmount > 0 ? { ...t.discount, amount: b.discountAmount } : null;
   return {
     now, table, sessionId: t.sessionId, rounds,
     billRequestedAt: t.billRequestedAt, paidAt: t.paidAt, payment: t.payment, rating: t.rating,
     lastWaiterCallAt: waiterCalls.at(-1)?.at ?? null,
-    shop: resolveReceiptSettings(state().settings.receipt),
+    shop,
     customerName,
+    discount,
   };
 }
 
@@ -142,8 +150,9 @@ export function requestBill(table: number) {
 
 export function totalOf(table: number) {
   const t = getTable(table);
-  const subtotal = t.rounds.reduce((s, r) => s + r.items.reduce((a, i) => a + i.price * i.qty, 0), 0);
-  return Math.round(subtotal * 1.05 * 100) / 100;
+  const shop = resolveReceiptSettings(state().settings.receipt);
+  const allItems = t.rounds.flatMap((r) => r.items);
+  return billOf(allItems, shop.serviceChargePct, t.discount).total;
 }
 
 /** TEST MODE ONLY — no real money moves. A real gateway (Razorpay/UPI) replaces this later. */
@@ -217,6 +226,13 @@ export function kitchenAction(action: string, roundId: string, itemId?: string) 
       r.readyAt = null;
       for (const i of r.items) i.doneAt = null;
       break;
+    case "cancel": {
+      const { t, index } = findRound(roundId);
+      if (t.paidAt) throw new Error("Table already paid");
+      if (r.pickedAt) throw new Error("Already served");
+      t.rounds.splice(index, 1);
+      break;
+    }
     default:
       throw new Error("Unknown action");
   }
@@ -242,6 +258,7 @@ export function viewKitchen(now = Date.now()): KitchenView {
       if (r.pickedAt >= today && r.acceptedAt && r.readyAt) cookTimes.push(r.readyAt - r.acceptedAt);
       continue;
     }
+    if (r.readyAt && r.readyAt >= today && r.acceptedAt) cookTimes.push(r.readyAt - r.acceptedAt);
     if ("past" in rest) continue;
     const target = Math.max(...r.items.map((it) => it.prep)) * MIN;
     tickets.push({
@@ -289,7 +306,7 @@ function roundStatus(r: StoredRound): CounterOrder["status"] {
 
 function counterTable(table: number, t: StoredTable | undefined, now: number): CounterTable {
   const lines = new Map<string, { name: string; qty: number; price: number }>();
-  let subtotal = 0;
+  const allItems: { qty: number; price: number }[] = [];
   let items = 0;
   for (const r of t?.rounds ?? []) {
     for (const it of r.items) {
@@ -299,14 +316,29 @@ function counterTable(table: number, t: StoredTable | undefined, now: number): C
       const line = lines.get(key) ?? { name, qty: 0, price: it.price };
       line.qty += it.qty;
       lines.set(key, line);
-      subtotal += it.price * it.qty;
+      allItems.push({ qty: it.qty, price: it.price });
       items += it.qty;
     }
   }
-  const gst = Math.round(subtotal * 0.05 * 100) / 100;
+  const shop = resolveReceiptSettings(state().settings.receipt);
+  const b = billOf(allItems, shop.serviceChargePct, t?.discount);
+  const discount: BillDiscount | null = t?.discount && b.discountAmount > 0 ? { ...t.discount, amount: b.discountAmount } : null;
   const rounds = t?.rounds ?? [];
   const lastSeen = state().seen[table] ?? 0;
   const readyRounds = rounds.filter((r) => r.readyAt && !r.pickedAt).map((r) => r.id);
+  const activeRounds: CounterRound[] = rounds.map((r) => ({
+    id: r.id,
+    code: r.id.slice(0, 4).toUpperCase(),
+    placedAt: r.placedAt,
+    status: roundStatus(r),
+    items: r.items.map((it) => ({
+      id: it.id,
+      menuId: it.menuId,
+      name: findDish(it.menuId)?.name ?? "Dish",
+      qty: it.qty,
+      price: it.price,
+    })),
+  }));
 
   let status: FloorStatus = "free";
   let since = t?.openedAt ?? now;
@@ -330,10 +362,13 @@ function counterTable(table: number, t: StoredTable | undefined, now: number): C
     since,
     rounds: rounds.length,
     items,
-    subtotal,
-    gst,
-    total: Math.round((subtotal + gst) * 100) / 100,
+    subtotal: b.subtotal,
+    gst: b.gst,
+    serviceCharge: b.serviceCharge,
+    discount,
+    total: b.total,
     lines: [...lines.values()],
+    activeRounds,
     billRequestedAt: t?.billRequestedAt ?? null,
     paidAt: t?.paidAt ?? null,
     payment: t?.payment ?? null,
@@ -389,6 +424,9 @@ export function viewCounter(now = Date.now()): CounterView {
       cooking: open.filter((r) => r.acceptedAt && !r.readyAt).length,
       ready: open.filter((r) => r.readyAt).length,
     },
+    menu: menuDishes()
+      .filter((d) => isOrderable(d.id))
+      .map((d) => ({ id: d.id, name: d.name, price: d.price })),
     today: {
       lastPayment: last?.payment ? { table: last.table, method: last.payment.method, amount: last.payment.amount, at: last.paidAt! } : null,
       sales: Math.round(sales * 100) / 100,
@@ -401,9 +439,24 @@ export function viewCounter(now = Date.now()): CounterView {
 }
 
 /** Cashier actions. Payments are TEST MODE ONLY. */
-export function counterAction(action: string, input: { table?: number; method?: PayMethod; at?: number; roundId?: string; receipt?: Partial<ShopReceiptSettings> }) {
+export function counterAction(
+  action: string,
+  input: {
+    table?: number;
+    method?: PayMethod;
+    at?: number;
+    roundId?: string;
+    itemId?: string;
+    menuId?: string;
+    qty?: number;
+    status?: "new" | "cooking" | "ready" | "served";
+    discount?: { type: "percent" | "flat"; value: number; reason?: string } | null;
+    receipt?: Partial<ShopReceiptSettings>;
+  },
+) {
   const s = state();
   const table = input.table ?? 0;
+  const now = Date.now();
   switch (action) {
     case "pay":
       if (!input.method) throw new Error("Choose how they paid");
@@ -413,7 +466,7 @@ export function counterAction(action: string, input: { table?: number; method?: 
       const t = s.tables[table];
       if (!t?.paidAt) throw new Error("Collect the payment first");
       // close the session so the next guests start with an empty table
-      s.history.push({ ...t, table, cleanedAt: Date.now() });
+      s.history.push({ ...t, table, cleanedAt: now });
       s.tables[table] = freshTable();
       delete s.seen[table];
       break;
@@ -421,18 +474,98 @@ export function counterAction(action: string, input: { table?: number; method?: 
     case "request-done": {
       const r = s.tables[table]?.requests.find((q) => q.at === input.at && !q.doneAt);
       if (!r) throw new Error("Already handled");
-      r.doneAt = Date.now();
+      r.doneAt = now;
       break;
     }
     case "all-requests-done":
-      for (const r of s.tables[table]?.requests ?? []) r.doneAt ??= Date.now();
+      for (const r of s.tables[table]?.requests ?? []) r.doneAt ??= now;
       break;
     case "picked":
       if (!input.roundId) throw new Error("Missing order");
       kitchenAction("picked", input.roundId);
       return;
+    case "set-round-status": {
+      if (!input.roundId || !input.status) throw new Error("Missing order status");
+      const { r } = findRound(input.roundId);
+      if (input.status === "new") {
+        r.acceptedAt = null;
+        r.readyAt = null;
+        r.pickedAt = null;
+        for (const it of r.items) it.doneAt = null;
+      } else if (input.status === "cooking") {
+        r.acceptedAt ??= now;
+        r.readyAt = null;
+        r.pickedAt = null;
+        for (const it of r.items) it.doneAt = null;
+      } else if (input.status === "ready") {
+        r.acceptedAt ??= now;
+        r.readyAt ??= now;
+        r.pickedAt = null;
+        for (const it of r.items) it.doneAt ??= now;
+      } else if (input.status === "served") {
+        r.acceptedAt ??= now;
+        r.readyAt ??= now;
+        r.pickedAt = now - SERVE_DELAY_MS;
+        for (const it of r.items) it.doneAt ??= now;
+      }
+      break;
+    }
+    case "update-item-qty": {
+      if (!input.roundId || !input.itemId) throw new Error("Missing item");
+      const { t, r, index } = findRound(input.roundId);
+      if (t.paidAt) throw new Error("Table already paid");
+      const qty = Math.floor(Number(input.qty));
+      if (!Number.isFinite(qty)) throw new Error("Invalid quantity");
+      const idx = r.items.findIndex((i) => i.id === input.itemId);
+      if (idx < 0) throw new Error("Item not found");
+      if (qty <= 0) r.items.splice(idx, 1);
+      else r.items[idx].qty = Math.min(50, qty);
+      if (r.items.length === 0) t.rounds.splice(index, 1);
+      break;
+    }
+    case "add-item": {
+      if (!input.menuId) throw new Error("Choose a dish");
+      const m = findDish(input.menuId);
+      if (!m || !isOrderable(m.id)) throw new Error("Dish is unavailable");
+      const qty = Math.min(50, Math.max(1, Math.floor(Number(input.qty ?? 1))));
+      const t = getTable(table);
+      if (t.paidAt) throw new Error("Table already paid");
+      const targetRound = (input.roundId ? t.rounds.find((r) => r.id === input.roundId) : undefined) ?? t.rounds.at(-1);
+      if (targetRound) {
+        const existing = targetRound.items.find((i) => i.menuId === m.id && i.price === m.price);
+        if (existing) existing.qty = Math.min(50, existing.qty + qty);
+        else targetRound.items.push({ id: randomUUID(), menuId: m.id, qty, price: m.price, prep: m.prep, doneAt: null });
+      } else {
+        t.rounds.push({
+          id: randomUUID(),
+          placedAt: now,
+          acceptedAt: null,
+          readyAt: null,
+          pickedAt: null,
+          items: [{ id: randomUUID(), menuId: m.id, qty, price: m.price, prep: m.prep, doneAt: null }],
+        });
+      }
+      break;
+    }
+    case "cancel-round": {
+      if (!input.roundId) throw new Error("Missing order");
+      const { t, index } = findRound(input.roundId);
+      if (t.paidAt) throw new Error("Table already paid");
+      t.rounds.splice(index, 1);
+      break;
+    }
+    case "set-discount": {
+      const t = s.tables[table];
+      if (!t) throw new Error("No open session");
+      if (t.paidAt) throw new Error("Table already paid");
+      const d = input.discount;
+      if (!d || d.value <= 0) t.discount = null;
+      else t.discount = { type: d.type === "percent" ? "percent" : "flat", value: Math.max(0, Number(d.value)), reason: d.reason?.trim().slice(0, 60) || undefined };
+      break;
+    }
     case "save-receipt": {
       const r = input.receipt ?? {};
+      const sc = Number(r.serviceChargePct);
       s.settings.receipt = {
         name: String(r.name ?? "").trim().slice(0, 60),
         tagline: String(r.tagline ?? "").trim().slice(0, 80),
@@ -440,6 +573,7 @@ export function counterAction(action: string, input: { table?: number; method?: 
         phone: String(r.phone ?? "").trim().slice(0, 30),
         gstin: String(r.gstin ?? "").trim().slice(0, 30),
         billPrefix: String(r.billPrefix ?? "").trim().toUpperCase().slice(0, 10),
+        serviceChargePct: Number.isFinite(sc) ? Math.min(25, Math.max(0, sc)) : 5,
       };
       break;
     }
@@ -447,4 +581,79 @@ export function counterAction(action: string, input: { table?: number; method?: 
       throw new Error("Unknown action");
   }
   save();
+}
+
+export function viewReports(now = Date.now()): ReportsView {
+  const s = state();
+  const today = startOfToday();
+  const shop = resolveReceiptSettings(s.settings.receipt);
+  const sessions = [...Object.entries(s.tables).map(([n, t]) => ({ ...t, table: Number(n) })), ...s.history];
+  const paidToday = sessions.filter((t) => t.paidAt && t.paidAt >= today && t.payment);
+  const roundsToday = sessions.flatMap((t) => t.rounds.filter((r) => r.placedAt >= today));
+
+  let sales = 0;
+  let subtotal = 0;
+  let gst = 0;
+  let serviceCharge = 0;
+  let discount = 0;
+
+  const paymentMap = new Map<PayMethod, { count: number; amount: number }>([
+    ["upi", { count: 0, amount: 0 }],
+    ["card", { count: 0, amount: 0 }],
+    ["cash", { count: 0, amount: 0 }],
+  ]);
+  const itemMap = new Map<string, { menuId: string; name: string; qty: number; revenue: number }>();
+
+  for (const t of paidToday) {
+    const items = t.rounds.flatMap((r) => r.items);
+    const b = billOf(items, shop.serviceChargePct, t.discount);
+    const paidAmt = t.payment?.amount ?? b.total;
+    sales += paidAmt;
+    subtotal += b.subtotal;
+    gst += b.gst;
+    serviceCharge += b.serviceCharge;
+    discount += b.discountAmount;
+
+    if (t.payment) {
+      const p = paymentMap.get(t.payment.method);
+      if (p) {
+        p.count += 1;
+        p.amount += paidAmt;
+      }
+    }
+    for (const it of items) {
+      const name = findDish(it.menuId)?.name ?? "Dish";
+      const cur = itemMap.get(it.menuId) ?? { menuId: it.menuId, name, qty: 0, revenue: 0 };
+      cur.qty += it.qty;
+      cur.revenue += it.qty * it.price;
+      itemMap.set(it.menuId, cur);
+    }
+  }
+
+  const hourStart = startOfHour(now);
+  const hourly = Array.from({ length: 12 }, (_, i) => {
+    const from = hourStart - (11 - i) * 3_600_000;
+    return {
+      hour: Math.round((from - startOfDay(from)) / 3_600_000),
+      sales: paidToday.filter((t) => t.paidAt! >= from && t.paidAt! < from + 3_600_000).reduce((sum, t) => sum + (t.payment?.amount ?? 0), 0),
+    };
+  });
+
+  return {
+    now,
+    dayLabel: new Date(now).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric" }),
+    summary: {
+      sales: Math.round(sales * 100) / 100,
+      subtotal: Math.round(subtotal * 100) / 100,
+      gst: Math.round(gst * 100) / 100,
+      serviceCharge: Math.round(serviceCharge * 100) / 100,
+      discount: Math.round(discount * 100) / 100,
+      orders: roundsToday.length,
+      tablesServed: paidToday.length,
+      avgBill: paidToday.length ? Math.round(sales / paidToday.length) : null,
+    },
+    byPayment: [...paymentMap.entries()].map(([method, v]) => ({ method, count: v.count, amount: Math.round(v.amount * 100) / 100 })),
+    byItem: [...itemMap.values()].sort((a, b) => b.revenue - a.revenue || b.qty - a.qty),
+    hourly,
+  };
 }

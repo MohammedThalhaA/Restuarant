@@ -26,7 +26,9 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
   const [toast, setToast] = useState<string | null>(null);
   const [stockQuery, setStockQuery] = useState("");
   const [freshIds, setFreshIds] = useState<Set<string>>(new Set());
+  const [mobileTab, setMobileTab] = useState<"new" | "cooking" | "ready" | "side">("new");
   const seen = useRef<Set<string> | null>(null);
+  const alertedLate = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (live.error === "Staff only") onSignedOut();
@@ -40,7 +42,8 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
       const added = k.tickets.filter((t) => !seen.current!.has(t.id) && t.status === "new");
       if (added.length) {
         const t = added[0];
-        setToast(`New order — Table ${t.table} · ${t.items.reduce((n, i) => n + i.qty, 0)} items`);
+        const qty = t.items.reduce((n, i) => n + i.qty, 0);
+        setToast(`New order — Table ${t.table} · ${qty} ${qty === 1 ? "item" : "items"}`);
         setFreshIds((s) => new Set([...s, ...added.map((a) => a.id)]));
         if (sound) chime();
         setTimeout(() => setFreshIds((s) => new Set([...s].filter((id) => !added.some((a) => a.id === id)))), 60_000);
@@ -91,7 +94,23 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
     cooking: visible.filter((t) => t.status === "cooking"),
     ready: visible.filter((t) => t.status === "ready"),
   };
-  const lateCount = tickets.filter((t) => t.status === "cooking" && t.acceptedAt && now - t.acceptedAt > t.targetMs).length;
+  const isTicketLate = useCallback(
+    (t: KitchenTicket) =>
+      (t.status === "new" && now - t.placedAt > 6 * MIN) ||
+      (t.status === "cooking" && Boolean(t.acceptedAt) && now - t.acceptedAt! > t.targetMs) ||
+      (t.status === "ready" && Boolean(t.readyAt) && now - t.readyAt! > 5 * MIN),
+    [now],
+  );
+  const lateCount = tickets.filter(isTicketLate).length;
+
+  useEffect(() => {
+    const newlyLate = tickets.filter((t) => isTicketLate(t) && !alertedLate.current.has(t.id));
+    if (newlyLate.length > 0) {
+      for (const t of newlyLate) alertedLate.current.add(t.id);
+      setToast(`Running late — Table ${newlyLate[0].table} (Order #${newlyLate[0].code})`);
+      if (sound) chime();
+    }
+  }, [tickets, isTicketLate, sound]);
 
   // "To cook now": every dish not done yet in New + Cooking, added up
   const toCook = useMemo(() => {
@@ -111,55 +130,22 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
   const cookingNow = cols.cooking.length > 0;
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-backdrop text-ink">
+    <div className="flex min-h-dvh flex-col bg-backdrop text-ink xl:h-dvh xl:overflow-hidden">
       {/* ---------- header with the brand curve ---------- */}
-      <header className="relative h-[132px] shrink-0">
-        <svg className="absolute inset-0 h-full w-full" viewBox="0 0 1440 132" preserveAspectRatio="none" aria-hidden="true">
-          <defs>
-            <linearGradient id="kitchenG" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="#EAF4DC" />
-              <stop offset="1" stopColor="#D3E8BB" />
-            </linearGradient>
-          </defs>
-          <path d="M0 0 H1440 V92 Q720 150 0 92 Z" fill="url(#kitchenG)" />
-          <path d="M-20 60 C 300 10, 520 110, 820 50 S 1260 20, 1460 70" fill="none" stroke="#fff" strokeWidth="1.5" opacity=".6" />
-        </svg>
-
-        <div className="absolute inset-x-7 top-[18px] flex items-center gap-4">
-          <div className="rise grid size-12 place-items-center rounded-full bg-white text-leaf-600 shadow-soft">
+      <header className="relative shrink-0 bg-gradient-to-b from-[#EAF4DC] to-[#D3E8BB] px-4 pt-4 pb-3 sm:px-7">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+          <div className="rise grid size-11 shrink-0 place-items-center rounded-full bg-white text-leaf-600 shadow-soft sm:size-12">
             <ChefHat className="size-[22px]" />
           </div>
           <div style={{ "--i": 1 } as CSSProperties} className="rise shrink-0 whitespace-nowrap">
-            <h1 className="text-[22px] leading-tight font-extrabold tracking-tight">Kitchen</h1>
-            <p className="text-[12.5px] font-semibold text-ink/55">Live orders</p>
+            <h1 className="text-[20px] leading-tight font-extrabold tracking-tight sm:text-[22px]">Kitchen</h1>
+            <p className="text-[12px] font-semibold text-ink/55 sm:text-[12.5px]">Live orders</p>
           </div>
 
-          <nav style={{ "--i": 2 } as CSSProperties} className="rise no-scrollbar ml-3 flex min-w-0 flex-1 gap-1.5 overflow-x-auto p-1" aria-label="Stations">
-            {[{ id: "all" as const, name: "All stations" }, ...STATIONS].map((s) => {
-              const count = s.id === "all" ? tickets.length : tickets.filter((t) => t.items.some((i) => i.station === s.id)).length;
-              const on = station === s.id;
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setStation(s.id)}
-                  aria-pressed={on}
-                  className={`relative flex h-10 shrink-0 items-center gap-2 rounded-full border px-3.5 text-[13px] font-bold whitespace-nowrap ${
-                    on ? "border-ink text-white" : "border-white bg-white/70 text-ink/70 hover:bg-white hover:text-ink hover:shadow-soft"
-                  }`}
-                >
-                  {on && <motion.span layoutId="kitchen-station-pill" transition={{ type: "spring", stiffness: 480, damping: 36 }} className="absolute -inset-px rounded-full bg-ink" />}
-                  <span className="relative">{s.name}</span>
-                  <b className={`relative rounded-full px-2 py-0.5 text-[11.5px] ${on ? "bg-white/20" : "bg-surface text-ink"}`}>{count}</b>
-                </button>
-              );
-            })}
-          </nav>
-
-          <div style={{ "--i": 3 } as CSSProperties} className="rise ml-auto flex shrink-0 items-center gap-3">
+          <div style={{ "--i": 3 } as CSSProperties} className="rise ml-auto flex shrink-0 items-center gap-2 sm:gap-3 xl:order-3">
             <div className="text-right">
-              <b className="block text-[24px] leading-none font-extrabold tracking-tight">{clockFmt.format(now)}</b>
-              <span className="text-[11.5px] font-semibold text-muted">{dayFmt.format(now)}</span>
+              <b className="block text-[20px] leading-none font-extrabold tracking-tight sm:text-[24px]">{clockFmt.format(now)}</b>
+              <span className="text-[11px] font-semibold text-muted">{dayFmt.format(now)}</span>
             </div>
             <RoundBtn label={sound ? "Mute new-order sound" : "Turn on new-order sound"} onClick={() => { setSound((s) => !s); if (!sound) chime(); }}>
               {sound ? <Volume2 className="size-[19px]" /> : <VolumeX className="size-[19px]" />}
@@ -176,7 +162,7 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
             >
               <LogOut className="size-[18px]" />
             </RoundBtn>
-            <div className="size-16 overflow-hidden rounded-full border-4 border-white bg-white shadow-soft">
+            <div className="hidden size-14 overflow-hidden rounded-full border-4 border-white bg-white shadow-soft sm:block xl:size-16">
               <video
                 key={cookingNow ? "cooking" : "idle"}
                 src={cookingNow ? "/mascot/cooking.mp4" : "/mascot/idle.mp4"}
@@ -185,32 +171,81 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
               />
             </div>
           </div>
+
+          <nav style={{ "--i": 2 } as CSSProperties} className="rise no-scrollbar order-last flex w-full min-w-0 gap-1.5 overflow-x-auto p-1 xl:order-2 xl:ml-3 xl:w-auto xl:flex-1" aria-label="Stations">
+            {[{ id: "all" as const, name: "All stations" }, ...STATIONS].map((s) => {
+              const count = s.id === "all" ? tickets.length : tickets.filter((t) => t.items.some((i) => i.station === s.id)).length;
+              const on = station === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setStation(s.id)}
+                  aria-pressed={on}
+                  className={`relative flex h-9 shrink-0 items-center gap-2 rounded-full border px-3 text-[12.5px] font-bold whitespace-nowrap sm:h-10 sm:px-3.5 sm:text-[13px] ${
+                    on ? "border-ink text-white" : "border-white bg-white/70 text-ink/70 hover:bg-white hover:text-ink hover:shadow-soft"
+                  }`}
+                >
+                  {on && <motion.span layoutId="kitchen-station-pill" transition={{ type: "spring", stiffness: 480, damping: 36 }} className="absolute -inset-px rounded-full bg-ink" />}
+                  <span className="relative">{s.name}</span>
+                  <b className={`relative rounded-full px-2 py-0.5 text-[11.5px] ${on ? "bg-white/20" : "bg-surface text-ink"}`}>{count}</b>
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
-        <div className="absolute inset-x-7 bottom-2.5 flex gap-2.5">
+        <div className="no-scrollbar mt-2.5 flex gap-2 overflow-x-auto pb-0.5 sm:gap-2.5">
           <Stat i={3} n={cols.new.length} color="bg-ink" label="New" sub="waiting to start" />
           <Stat i={4} n={cols.cooking.length} color="bg-spice" label="Cooking" />
           <Stat i={5} n={cols.ready.length} color="bg-leaf-500" label="Ready" sub="for waiters" />
           <Stat i={6} n={lateCount} color="bg-nonveg" label="Running late" />
-          <Stat i={7} n={k?.avgCookMs ? Math.round(k.avgCookMs / MIN) : "–"} color="bg-sky !text-ink" label="min avg. cook time" />
+          <Stat i={7} n={k?.avgCookMs ? (k.avgCookMs < MIN ? "<1" : Math.round(k.avgCookMs / MIN)) : "–"} color="bg-sky !text-ink" label="min avg. cook time" />
           <Stat i={2} n={k?.servedToday ?? 0} color="bg-butter !text-ink" label="served today" />
         </div>
       </header>
 
+      {/* ---------- mobile/tablet tabs (< 1280px) ---------- */}
+      <div className="flex gap-1.5 px-4 pt-3 xl:hidden">
+        {[
+          { id: "new" as const, label: `New (${cols.new.length})` },
+          { id: "cooking" as const, label: `Cooking (${cols.cooking.length})` },
+          { id: "ready" as const, label: `Ready (${cols.ready.length})` },
+          { id: "side" as const, label: "To Cook & Stock" },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setMobileTab(tab.id)}
+            className={`flex-1 rounded-full py-2 text-[12px] font-extrabold transition-colors ${
+              mobileTab === tab.id ? "bg-ink text-white" : "bg-white text-ink/70"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       {/* ---------- board ---------- */}
-      <main className="grid min-h-0 flex-1 grid-cols-[1fr_1fr_1fr_300px] gap-[18px] px-7 pt-3.5">
-        <Column i={4} loading={!k} title="New" count={cols.new.length} badge="bg-ink" hint="Oldest first" empty="No new orders — waiting for customers…">
-          {cols.new.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={freshIds.has(t.id)} waiterName={waiterFor(t.table)} />)}
-        </Column>
-        <Column i={5} loading={!k} title="Cooking" count={cols.cooking.length} badge="bg-spice" hint="Tap a dish when it's done" empty="Nothing cooking. Start an order from New.">
-          {cols.cooking.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={false} waiterName={waiterFor(t.table)} />)}
-        </Column>
-        <Column i={6} loading={!k} title="Ready" count={cols.ready.length} badge="bg-leaf-500" hint="The table and waiter see it instantly" empty="Ready orders wait here for the waiter.">
-          {cols.ready.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={false} waiterName={waiterFor(t.table)} />)}
-        </Column>
+      <main className="grid min-h-0 flex-1 grid-cols-1 gap-[18px] px-4 pt-3.5 pb-6 sm:px-7 xl:grid-cols-[1fr_1fr_1fr_300px] xl:pb-0">
+        <div className={`${mobileTab === "new" ? "flex" : "hidden"} min-h-0 flex-col xl:flex`}>
+          <Column i={4} loading={!k} title="New" count={cols.new.length} badge="bg-ink" hint="Oldest first" empty="No new orders — waiting for customers…">
+            {cols.new.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={freshIds.has(t.id)} waiterName={waiterFor(t.table)} />)}
+          </Column>
+        </div>
+        <div className={`${mobileTab === "cooking" ? "flex" : "hidden"} min-h-0 flex-col xl:flex`}>
+          <Column i={5} loading={!k} title="Cooking" count={cols.cooking.length} badge="bg-spice" hint="Tap a dish when it's done" empty="Nothing cooking. Start an order from New.">
+            {cols.cooking.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={false} waiterName={waiterFor(t.table)} />)}
+          </Column>
+        </div>
+        <div className={`${mobileTab === "ready" ? "flex" : "hidden"} min-h-0 flex-col xl:flex`}>
+          <Column i={6} loading={!k} title="Ready" count={cols.ready.length} badge="bg-leaf-500" hint="The table and waiter see it instantly" empty="Ready orders wait here for the waiter.">
+            {cols.ready.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={false} waiterName={waiterFor(t.table)} />)}
+          </Column>
+        </div>
 
         {/* sidebar */}
-        <aside style={{ "--i": 7 } as CSSProperties} className="rise flex min-h-0 flex-col gap-3.5 pb-5">
+        <aside style={{ "--i": 7 } as CSSProperties} className={`rise ${mobileTab === "side" ? "flex" : "hidden"} min-h-0 flex-col gap-3.5 pb-5 xl:flex`}>
           <section className="lift rounded-[24px] bg-white p-4 shadow-soft">
             <h3 className="flex items-center justify-between text-[15.5px] font-extrabold">
               To cook now <span className="text-[11px] font-semibold text-muted">all open orders</span>
