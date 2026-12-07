@@ -65,6 +65,78 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* ---------- Motion & feedback (every screen) ---------- */
+:root { --ease-out: cubic-bezier(.22, 1, .36, 1); }
+
+/* every control eases between states and gives a small press */
+@layer base {
+  button, a, [role="switch"], input, select, textarea, summary {
+    transition-property: color, background-color, border-color, box-shadow, opacity, scale, translate, filter;
+    transition-duration: 180ms;
+    transition-timing-function: var(--ease-out);
+  }
+  button:not(:disabled):active, a:active, [role="switch"]:active { scale: 0.97; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 3px solid rgb(127 165 58 / 0.45); outline-offset: 2px; }
+}
+
+/* cards that float up a little under the mouse */
+@utility lift {
+  transition: translate 260ms var(--ease-out), box-shadow 260ms var(--ease-out), background-color 180ms, border-color 180ms;
+  /* goes through Tailwind's shadow variables so a ring (e.g. the selected table) stays on */
+  &:hover {
+    translate: 0 -3px;
+    --tw-shadow: 0 14px 34px rgb(20 20 20 / 0.12);
+    box-shadow: var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
+  }
+}
+
+/* fade + rise in when it first appears; set --i for a stagger (0, 1, 2 …) */
+@utility rise {
+  animation: rise 560ms var(--ease-out) backwards;
+  animation-delay: calc(var(--i, 0) * 55ms);
+}
+
+/* loading placeholder with a moving shine */
+@utility shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: rgb(20 20 20 / 0.06);
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    translate: -100% 0;
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.65), transparent);
+    animation: shine 1.4s ease-in-out infinite;
+  }
+}
+
+/* image fades in once it has loaded (use with onLoad → data-loaded) */
+@utility fade-img {
+  opacity: 0;
+  scale: 1.04;
+  transition: opacity 400ms var(--ease-out), scale 600ms var(--ease-out);
+  &[data-loaded="true"] { opacity: 1; scale: 1; }
+}
+
+@keyframes rise {
+  from { opacity: 0; translate: 0 14px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes shine { to { translate: 100% 0; } }
+@keyframes pop-in {
+  0% { opacity: 0; scale: .9; }
+  60% { opacity: 1; scale: 1.03; }
+  100% { scale: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise, .shimmer::after { animation: none !important; }
+  .lift:hover { translate: none; }
+  button:active, a:active { scale: none; }
+}
+
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 

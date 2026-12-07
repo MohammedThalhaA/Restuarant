@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Bell, ChefHat, LogOut, Maximize, Minimize, Search, Volume2, VolumeX } from "lucide-react";
 import type { KitchenTicket, KitchenView } from "@/lib/api-types";
@@ -126,15 +126,15 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
         </svg>
 
         <div className="absolute inset-x-7 top-[18px] flex items-center gap-4">
-          <div className="grid size-12 place-items-center rounded-full bg-white text-leaf-600 shadow-soft">
+          <div className="rise grid size-12 place-items-center rounded-full bg-white text-leaf-600 shadow-soft">
             <ChefHat className="size-[22px]" />
           </div>
-          <div className="shrink-0 whitespace-nowrap">
+          <div style={{ "--i": 1 } as CSSProperties} className="rise shrink-0 whitespace-nowrap">
             <h1 className="text-[22px] leading-tight font-extrabold tracking-tight">Kitchen</h1>
             <p className="text-[12.5px] font-semibold text-ink/55">Live orders</p>
           </div>
 
-          <nav className="no-scrollbar ml-3 flex min-w-0 flex-1 gap-1.5 overflow-x-auto" aria-label="Stations">
+          <nav style={{ "--i": 2 } as CSSProperties} className="rise no-scrollbar ml-3 flex min-w-0 flex-1 gap-1.5 overflow-x-auto p-1" aria-label="Stations">
             {[{ id: "all" as const, name: "All stations" }, ...STATIONS].map((s) => {
               const count = s.id === "all" ? tickets.length : tickets.filter((t) => t.items.some((i) => i.station === s.id)).length;
               const on = station === s.id;
@@ -144,18 +144,19 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
                   type="button"
                   onClick={() => setStation(s.id)}
                   aria-pressed={on}
-                  className={`flex h-10 shrink-0 items-center gap-2 rounded-full border px-3.5 text-[13px] font-bold whitespace-nowrap ${
-                    on ? "border-ink bg-ink text-white" : "border-white bg-white/70 text-ink/70"
+                  className={`relative flex h-10 shrink-0 items-center gap-2 rounded-full border px-3.5 text-[13px] font-bold whitespace-nowrap ${
+                    on ? "border-ink text-white" : "border-white bg-white/70 text-ink/70 hover:bg-white hover:text-ink hover:shadow-soft"
                   }`}
                 >
-                  {s.name}
-                  <b className={`rounded-full px-2 py-0.5 text-[11.5px] ${on ? "bg-white/20" : "bg-surface text-ink"}`}>{count}</b>
+                  {on && <motion.span layoutId="kitchen-station-pill" transition={{ type: "spring", stiffness: 480, damping: 36 }} className="absolute -inset-px rounded-full bg-ink" />}
+                  <span className="relative">{s.name}</span>
+                  <b className={`relative rounded-full px-2 py-0.5 text-[11.5px] ${on ? "bg-white/20" : "bg-surface text-ink"}`}>{count}</b>
                 </button>
               );
             })}
           </nav>
 
-          <div className="ml-auto flex shrink-0 items-center gap-3">
+          <div style={{ "--i": 3 } as CSSProperties} className="rise ml-auto flex shrink-0 items-center gap-3">
             <div className="text-right">
               <b className="block text-[24px] leading-none font-extrabold tracking-tight">{clockFmt.format(now)}</b>
               <span className="text-[11.5px] font-semibold text-muted">{dayFmt.format(now)}</span>
@@ -187,30 +188,30 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
         </div>
 
         <div className="absolute inset-x-7 bottom-2.5 flex gap-2.5">
-          <Stat n={cols.new.length} color="bg-ink" label="New" sub="waiting to start" />
-          <Stat n={cols.cooking.length} color="bg-spice" label="Cooking" />
-          <Stat n={cols.ready.length} color="bg-leaf-500" label="Ready" sub="for waiters" />
-          <Stat n={lateCount} color="bg-nonveg" label="Running late" />
-          <Stat n={k?.avgCookMs ? Math.round(k.avgCookMs / MIN) : "–"} color="bg-sky !text-ink" label="min avg. cook time" />
-          <Stat n={k?.servedToday ?? 0} color="bg-butter !text-ink" label="served today" />
+          <Stat i={3} n={cols.new.length} color="bg-ink" label="New" sub="waiting to start" />
+          <Stat i={4} n={cols.cooking.length} color="bg-spice" label="Cooking" />
+          <Stat i={5} n={cols.ready.length} color="bg-leaf-500" label="Ready" sub="for waiters" />
+          <Stat i={6} n={lateCount} color="bg-nonveg" label="Running late" />
+          <Stat i={7} n={k?.avgCookMs ? Math.round(k.avgCookMs / MIN) : "–"} color="bg-sky !text-ink" label="min avg. cook time" />
+          <Stat i={2} n={k?.servedToday ?? 0} color="bg-butter !text-ink" label="served today" />
         </div>
       </header>
 
       {/* ---------- board ---------- */}
       <main className="grid min-h-0 flex-1 grid-cols-[1fr_1fr_1fr_300px] gap-[18px] px-7 pt-3.5">
-        <Column title="New" count={cols.new.length} badge="bg-ink" hint="Oldest first" empty="No new orders — waiting for customers…">
+        <Column i={4} loading={!k} title="New" count={cols.new.length} badge="bg-ink" hint="Oldest first" empty="No new orders — waiting for customers…">
           {cols.new.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={freshIds.has(t.id)} waiterName={waiterFor(t.table)} />)}
         </Column>
-        <Column title="Cooking" count={cols.cooking.length} badge="bg-spice" hint="Tap a dish when it's done" empty="Nothing cooking. Start an order from New.">
+        <Column i={5} loading={!k} title="Cooking" count={cols.cooking.length} badge="bg-spice" hint="Tap a dish when it's done" empty="Nothing cooking. Start an order from New.">
           {cols.cooking.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={false} waiterName={waiterFor(t.table)} />)}
         </Column>
-        <Column title="Ready" count={cols.ready.length} badge="bg-leaf-500" hint="The table and waiter see it instantly" empty="Ready orders wait here for the waiter.">
+        <Column i={6} loading={!k} title="Ready" count={cols.ready.length} badge="bg-leaf-500" hint="The table and waiter see it instantly" empty="Ready orders wait here for the waiter.">
           {cols.ready.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={false} waiterName={waiterFor(t.table)} />)}
         </Column>
 
         {/* sidebar */}
-        <aside className="flex min-h-0 flex-col gap-3.5 pb-5">
-          <section className="rounded-[24px] bg-white p-4 shadow-soft">
+        <aside style={{ "--i": 7 } as CSSProperties} className="rise flex min-h-0 flex-col gap-3.5 pb-5">
+          <section className="lift rounded-[24px] bg-white p-4 shadow-soft">
             <h3 className="flex items-center justify-between text-[15.5px] font-extrabold">
               To cook now <span className="text-[11px] font-semibold text-muted">all open orders</span>
             </h3>
@@ -219,8 +220,8 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
             ) : (
               <ul className="mt-2 max-h-[260px] overflow-y-auto">
                 {toCook.map(([name, qty]) => (
-                  <li key={name} className="flex items-center gap-2.5 border-b border-dashed border-ink/8 py-1.5 text-[13.5px] font-semibold last:border-0">
-                    <b className={`grid h-7 min-w-[34px] place-items-center rounded-[10px] font-extrabold ${qty >= 3 ? "bg-spice text-white" : "bg-surface"}`}>{qty}</b>
+                  <li key={name} className="flex animate-[rise_.4s_backwards] items-center gap-2.5 border-b border-dashed border-ink/8 py-1.5 text-[13.5px] font-semibold last:border-0">
+                    <b key={qty} className={`grid h-7 min-w-[34px] animate-[pop-in_.35s_backwards] place-items-center rounded-[10px] font-extrabold ${qty >= 3 ? "bg-spice text-white" : "bg-surface"}`}>{qty}</b>
                     {name}
                   </li>
                 ))}
@@ -232,7 +233,7 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
             <h3 className="flex items-center justify-between text-[15.5px] font-extrabold">
               Menu availability <span className="text-[11px] font-semibold text-muted">tap to switch off</span>
             </h3>
-            <label className="mt-2.5 flex h-9 items-center gap-2 rounded-full bg-surface px-3">
+            <label className="mt-2.5 flex h-9 items-center gap-2 rounded-full bg-surface px-3 transition-shadow focus-within:bg-white focus-within:ring-2 focus-within:ring-leaf-500/50">
               <Search className="size-3.5 text-muted" />
               <input value={stockQuery} onChange={(e) => setStockQuery(e.target.value)} placeholder="Find a dish" className="h-full flex-1 bg-transparent text-[12.5px] outline-none" />
             </label>
@@ -240,9 +241,9 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
               {stock.map((m) => {
                 const off = soldOut.has(m.id);
                 return (
-                  <li key={m.id} className="flex items-center gap-2 text-[13px] font-bold">
+                  <li key={m.id} className="flex items-center gap-2 rounded-lg py-0.5 pl-1.5 text-[13px] font-bold transition-colors hover:bg-surface">
                     <span className={`flex-1 truncate ${off ? "text-muted line-through" : ""}`}>{m.name}</span>
-                    {off && <b className="rounded-full bg-[#fdecea] px-2 py-0.5 text-[10px] font-extrabold text-nonveg">SOLD OUT</b>}
+                    {off && <b className="animate-[pop-in_.3s_backwards] rounded-full bg-[#fdecea] px-2 py-0.5 text-[10px] font-extrabold text-nonveg">SOLD OUT</b>}
                     <button
                       type="button"
                       role="switch"
@@ -251,7 +252,7 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
                       onClick={() => void setAvailable(m.id, off)}
                       className={`relative h-[22px] w-10 shrink-0 rounded-full transition-colors ${off ? "bg-ink/15" : "bg-leaf-500"}`}
                     >
-                      <span className={`absolute top-[3px] size-4 rounded-full bg-white transition-[left] ${off ? "left-[3px]" : "left-[21px]"}`} />
+                      <span className={`absolute top-[3px] size-4 rounded-full bg-white shadow-sm transition-[left] duration-300 ease-[cubic-bezier(.22,1,.36,1)] ${off ? "left-[3px]" : "left-[21px]"}`} />
                     </button>
                   </li>
                 );
@@ -284,28 +285,29 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
   );
 }
 
-function Column({ title, count, badge, hint, empty, children }: { title: string; count: number; badge: string; hint: string; empty: string; children: React.ReactNode[] }) {
+function Column({ i, loading, title, count, badge, hint, empty, children }: { i: number; loading: boolean; title: string; count: number; badge: string; hint: string; empty: string; children: React.ReactNode[] }) {
   return (
-    <section className="flex min-h-0 flex-col">
+    <section style={{ "--i": i } as CSSProperties} className="rise flex min-h-0 flex-col">
       <div className="mb-3 flex items-center gap-2.5">
         <h2 className="text-[17px] font-extrabold">{title}</h2>
-        <span className={`rounded-full px-2.5 py-0.5 text-[12px] font-extrabold text-white ${badge}`}>{count}</span>
+        <span key={count} className={`animate-[pop-in_.4s_backwards] rounded-full px-2.5 py-0.5 text-[12px] font-extrabold text-white ${badge}`}>{count}</span>
         <span className="ml-auto truncate text-[11.5px] font-semibold text-muted">{hint}</span>
       </div>
-      <div className="no-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto pb-5">
+      <div className="no-scrollbar -mx-1 min-h-0 flex-1 space-y-3 overflow-y-auto px-1 pt-1 pb-5">
         <AnimatePresence initial={false} mode="popLayout">{children}</AnimatePresence>
-        {children.length === 0 && (
-          <p className="rounded-[24px] border-2 border-dashed border-ink/10 p-6 text-center text-[12.5px] font-semibold text-muted">{empty}</p>
+        {loading && [0, 1].map((n) => <span key={n} aria-hidden="true" className="shimmer block h-[210px] rounded-[24px]" />)}
+        {!loading && children.length === 0 && (
+          <p className="animate-[rise_.4s_backwards] rounded-[24px] border-2 border-dashed border-ink/10 p-6 text-center text-[12.5px] font-semibold text-muted">{empty}</p>
         )}
       </div>
     </section>
   );
 }
 
-function Stat({ n, color, label, sub }: { n: number | string; color: string; label: string; sub?: string }) {
+function Stat({ i, n, color, label, sub }: { i: number; n: number | string; color: string; label: string; sub?: string }) {
   return (
-    <span className="flex items-center gap-2.5 rounded-full bg-white py-1.5 pr-4 pl-1.5 text-[13px] font-bold shadow-soft">
-      <i className={`grid size-[30px] place-items-center rounded-full text-[14px] font-extrabold text-white not-italic ${color}`}>{n}</i>
+    <span style={{ "--i": i } as CSSProperties} className="rise lift flex items-center gap-2.5 rounded-full bg-white py-1.5 pr-4 pl-1.5 text-[13px] font-bold shadow-soft">
+      <i key={n} className={`grid animate-[pop-in_.4s_backwards] size-[30px] place-items-center rounded-full text-[14px] font-extrabold text-white not-italic ${color}`}>{n}</i>
       {label}
       {sub && <small className="font-semibold text-muted">· {sub}</small>}
     </span>
@@ -314,7 +316,7 @@ function Stat({ n, color, label, sub }: { n: number | string; color: string; lab
 
 function RoundBtn({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" aria-label={label} title={label} onClick={onClick} className="grid size-11 place-items-center rounded-full bg-white shadow-soft transition active:scale-95">
+    <button type="button" aria-label={label} title={label} onClick={onClick} className="grid size-11 place-items-center rounded-full bg-white shadow-soft hover:-translate-y-0.5 hover:bg-leaf-50 hover:shadow-lift">
       {children}
     </button>
   );

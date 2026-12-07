@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Image from "next/image";
 import { AnimatePresence, motion } from "motion/react";
 import { Ban, Camera, Check, Clock, Eye, EyeOff, GripVertical, Loader2, Minus, Pencil, Plus, Search, Soup, Trash2, Upload, X } from "lucide-react";
 import type { MenuItem } from "@/lib/menu";
+import { CountUp } from "@/components/ui/CountUp";
 import { useLive } from "@/lib/use-live";
 import type { MenuAdminView } from "@/server/menu";
-import { CounterSidebar } from "./CounterSidebar";
+import { PageSkeleton, useCounterSignOut } from "./CounterShell";
 
 type View = MenuAdminView & { id?: string | null };
 type Filter = "all" | "veg" | "nonveg" | "soldout" | "hidden";
@@ -50,7 +51,8 @@ const blankDraft = (categoryId: string, prep = 10): Draft => ({
   categoryId,
 });
 
-export function MenuScreen({ onSignedOut }: { onSignedOut: () => void }) {
+export function MenuScreen() {
+  const onSignedOut = useCounterSignOut();
   const live = useLive<View>("/api/counter/menu", 5000);
   const v = live.data;
   const livePost = live.post;
@@ -90,11 +92,7 @@ export function MenuScreen({ onSignedOut }: { onSignedOut: () => void }) {
   const soldOut = useMemo(() => new Set(v?.soldOut ?? []), [v]);
 
   if (!v) {
-    return (
-      <div className="grid h-dvh place-items-center bg-backdrop text-[14px] font-semibold text-muted">
-        {live.error ? live.error : "Opening the menu…"}
-      </div>
-    );
+    return <PageSkeleton error={live.error} cards={3} tiles={8} />;
   }
 
   const category = v.categories.find((c) => c.id === cat) ?? null;
@@ -114,11 +112,10 @@ export function MenuScreen({ onSignedOut }: { onSignedOut: () => void }) {
 
   return (
     <>
-      <div className="flex h-dvh overflow-hidden bg-[radial-gradient(1200px_640px_at_42%_45%,#fff_0%,var(--color-backdrop)_72%)] text-ink">
-        <CounterSidebar active="menu" onSignedOut={onSignedOut} />
+      <div className="flex min-w-0 flex-1 overflow-hidden">
 
         <main className="flex min-w-0 flex-1 flex-col gap-4 py-6 pr-6 pl-9">
-          <header className="flex shrink-0 items-center gap-3.5">
+          <header className="rise flex shrink-0 items-center gap-3.5">
             <div className="min-w-0">
               <h1 className="text-[25px] leading-tight font-extrabold tracking-tight">Menu</h1>
               <p className="mt-1 truncate text-[13.5px] font-medium text-muted">Add dishes, change prices and photos, or hide a dish. Guests see changes straight away.</p>
@@ -127,22 +124,22 @@ export function MenuScreen({ onSignedOut }: { onSignedOut: () => void }) {
               href="/table/1"
               target="_blank"
               rel="noreferrer"
-              className="ml-auto flex h-12 shrink-0 items-center gap-2 rounded-full bg-white px-6 text-[14.5px] font-extrabold whitespace-nowrap shadow-soft hover:bg-surface"
+              className="group ml-auto flex h-12 shrink-0 items-center gap-2 rounded-full bg-white px-6 text-[14.5px] font-extrabold whitespace-nowrap shadow-soft hover:bg-surface hover:shadow-lift"
             >
-              <Eye className="size-[18px]" /> See it as a guest
+              <Eye className="size-[18px] transition-transform duration-300 group-hover:scale-110" /> See it as a guest
             </a>
             <button
               type="button"
               disabled={!v.categories.length}
               onClick={() => setPicked("new")}
-              className="flex h-12 shrink-0 items-center gap-2 rounded-full bg-ink px-6 text-[14.5px] font-extrabold whitespace-nowrap text-white hover:bg-ink-soft disabled:opacity-50"
+              className="group flex h-12 shrink-0 items-center gap-2 rounded-full bg-ink px-6 text-[14.5px] font-extrabold whitespace-nowrap text-white hover:bg-ink-soft hover:shadow-nav disabled:opacity-50"
             >
-              <Plus className="size-[18px]" /> Add dish
+              <Plus className="size-[18px] transition-transform duration-300 group-hover:rotate-90" /> Add dish
             </button>
           </header>
 
-          <section className="grid shrink-0 grid-cols-[minmax(0,1fr)_440px] gap-4 2xl:grid-cols-[minmax(0,1fr)_500px]">
-            <div className="flex h-[76px] min-w-0 items-center gap-3 rounded-3xl bg-white pr-2 pl-5 shadow-soft">
+          <section style={{ "--i": 1 } as CSSProperties} className="rise grid shrink-0 grid-cols-[minmax(0,1fr)_440px] gap-4 2xl:grid-cols-[minmax(0,1fr)_500px]">
+            <div className="flex h-[76px] min-w-0 items-center gap-3 rounded-3xl bg-white pr-2 pl-5 shadow-soft transition-shadow duration-300 focus-within:shadow-lift focus-within:ring-2 focus-within:ring-leaf-500/40">
               <Search className="size-5 shrink-0 text-muted" />
               <input
                 value={query}
@@ -152,7 +149,7 @@ export function MenuScreen({ onSignedOut }: { onSignedOut: () => void }) {
                 className="h-full min-w-0 flex-1 bg-transparent text-[14.5px] font-semibold outline-none placeholder:text-muted"
               />
               {query && (
-                <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="grid size-8 shrink-0 place-items-center rounded-full bg-surface">
+                <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="grid size-8 shrink-0 animate-[pop-in_.3s_backwards] place-items-center rounded-full bg-surface hover:bg-line">
                   <X className="size-3.5" />
                 </button>
               )}
@@ -163,11 +160,14 @@ export function MenuScreen({ onSignedOut }: { onSignedOut: () => void }) {
                     type="button"
                     aria-pressed={filter === f.id}
                     onClick={() => setFilter(f.id)}
-                    className={`flex h-9 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-bold whitespace-nowrap transition 2xl:px-4 2xl:text-[12.5px] ${filter === f.id ? "bg-white text-ink shadow-soft" : "text-ink/55 hover:text-ink"}`}
+                    className={`relative flex h-9 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-bold whitespace-nowrap 2xl:px-4 2xl:text-[12.5px] ${filter === f.id ? "text-ink" : "text-ink/55 hover:text-ink"}`}
                   >
-                    {f.id === "veg" && <VegMark veg />}
-                    {f.id === "nonveg" && <VegMark veg={false} />}
-                    {f.label}
+                    {filter === f.id && <motion.span layoutId="menu-filter-pill" transition={{ type: "spring", stiffness: 500, damping: 36 }} className="absolute inset-0 rounded-full bg-white shadow-soft" />}
+                    <span className="relative flex items-center gap-1.5">
+                      {f.id === "veg" && <VegMark veg />}
+                      {f.id === "nonveg" && <VegMark veg={false} />}
+                      {f.label}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -194,9 +194,10 @@ export function MenuScreen({ onSignedOut }: { onSignedOut: () => void }) {
 
           <section className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_400px] gap-4 2xl:grid-cols-[minmax(0,1fr)_420px]">
             <div className="-m-1.5 grid min-h-0 auto-rows-min grid-cols-3 gap-3.5 overflow-y-auto p-1.5 2xl:grid-cols-4">
-              {shown.map((d) => (
+              {shown.map((d, i) => (
                 <DishTile
                   key={d.id}
+                  i={Math.min(i, 12) + 2}
                   d={d}
                   active={picked !== "new" && editing?.id === d.id}
                   soldOut={soldOut.has(d.id)}
@@ -208,18 +209,19 @@ export function MenuScreen({ onSignedOut }: { onSignedOut: () => void }) {
                 type="button"
                 disabled={!v.categories.length}
                 onClick={() => setPicked("new")}
-                className="grid min-h-[230px] place-items-center rounded-3xl border-2 border-dashed border-leaf-300 bg-leaf-50/40 p-4 text-center hover:bg-leaf-50 disabled:opacity-50"
+                style={{ "--i": Math.min(shown.length, 12) + 2 } as CSSProperties}
+                className="group rise lift grid min-h-[230px] place-items-center rounded-3xl border-2 border-dashed border-leaf-300 bg-leaf-50/40 p-4 text-center hover:border-leaf-500 hover:bg-leaf-50 disabled:opacity-50"
               >
                 <span>
-                  <span className="mx-auto grid size-[52px] place-items-center rounded-full bg-white text-leaf-600 shadow-soft">
-                    <Plus className="size-6" />
+                  <span className="mx-auto grid size-[52px] place-items-center rounded-full bg-white text-leaf-600 shadow-soft transition-transform duration-300 group-hover:scale-110">
+                    <Plus className="size-6 transition-transform duration-300 group-hover:rotate-90" />
                   </span>
                   <b className="mt-3 block text-[15px] font-extrabold text-leaf-600">{category ? `Add a dish to ${category.name}` : "Add a dish"}</b>
                   <small className="text-[12px] font-semibold text-muted">Photo, name, price — guests see it at once</small>
                 </span>
               </button>
               {shown.length === 0 && (
-                <p className="col-span-full -order-1 rounded-3xl bg-white/70 py-6 text-center text-[13px] font-semibold text-muted">
+                <p className="rise col-span-full -order-1 rounded-3xl bg-white/70 py-6 text-center text-[13px] font-semibold text-muted">
                   {q ? `No dish matches “${query.trim()}”.` : filter !== "all" ? "Nothing here with this filter." : "No dishes in this category yet."}
                 </p>
               )}
@@ -237,7 +239,7 @@ export function MenuScreen({ onSignedOut }: { onSignedOut: () => void }) {
                 onPhotoError={setToast}
               />
             ) : (
-              <div className="grid place-items-center rounded-3xl bg-white p-6 text-center text-[13px] font-semibold text-muted shadow-soft">
+              <div className="rise grid place-items-center rounded-3xl bg-white p-6 text-center text-[13px] font-semibold text-muted shadow-soft">
                 {v.categories.length ? "Pick a dish to edit it." : "Add a category first, then its dishes."}
               </div>
             )}
@@ -303,13 +305,15 @@ function VegMark({ veg }: { veg: boolean }) {
 function Fact({ icon, label, value, bg, onClick }: { icon: ReactNode; label: string; value: number; bg: string; onClick?: () => void }) {
   const Tag = onClick ? "button" : "div";
   return (
-    <Tag type={onClick ? "button" : undefined} onClick={onClick} className="flex min-w-0 items-center gap-3 rounded-3xl bg-white px-4 text-left shadow-soft">
-      <span className="grid size-[42px] shrink-0 place-items-center rounded-full text-white" style={{ background: bg }}>
+    <Tag type={onClick ? "button" : undefined} onClick={onClick} className="group lift flex min-w-0 items-center gap-3 rounded-3xl bg-white px-4 text-left shadow-soft">
+      <span className="grid size-[42px] shrink-0 place-items-center rounded-full text-white transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-6" style={{ background: bg }}>
         {icon}
       </span>
       <span className="min-w-0">
         <small className="block truncate text-[12px] font-semibold text-ink/60">{label}</small>
-        <b className="text-[22px] leading-tight font-extrabold">{value}</b>
+        <b className="text-[22px] leading-tight font-extrabold">
+          <CountUp value={value} />
+        </b>
       </span>
     </Tag>
   );
@@ -329,12 +333,12 @@ function CategoryChips({ v, all, active, onPick, onAdd, onEdit, onReorder }: {
   const ids = order ?? v.categories.map((c) => c.id);
   const byId = new Map(v.categories.map((c) => [c.id, c]));
   const count = (id: string) => all.filter((d) => d.categoryId === id).length;
-  const chip = "flex h-[38px] shrink-0 items-center gap-2 rounded-full text-[13px] font-bold whitespace-nowrap shadow-soft";
+  const chip = "flex h-[38px] shrink-0 items-center gap-2 rounded-full text-[13px] font-bold whitespace-nowrap shadow-soft transition duration-200 hover:-translate-y-0.5 hover:shadow-lift";
 
   return (
-    <div className="flex shrink-0 items-center gap-2">
+    <div style={{ "--i": 2 } as CSSProperties} className="rise flex shrink-0 items-center gap-2">
       <div className="-m-1.5 flex min-w-0 items-center gap-2 overflow-x-auto p-1.5 [scrollbar-width:none]">
-        <button type="button" onClick={() => onPick("all")} className={`${chip} pr-2 pl-4 ${active === "all" ? "bg-ink text-white" : "bg-white"}`}>
+        <button type="button" onClick={() => onPick("all")} className={`${chip} pr-2 pl-4 ${active === "all" ? "bg-ink text-white" : "bg-white hover:bg-leaf-50"}`}>
           All <em className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold not-italic ${active === "all" ? "bg-white/15" : "bg-surface text-ink/60"}`}>{all.length}</em>
         </button>
         {ids.map((id) => {
@@ -362,7 +366,7 @@ function CategoryChips({ v, all, active, onPick, onAdd, onEdit, onReorder }: {
                 if (order && order.join() !== v.categories.map((x) => x.id).join()) onReorder(order);
                 setOrder(null);
               }}
-              className={`${chip} cursor-grab pr-1.5 pl-4 active:cursor-grabbing ${on ? "bg-ink text-white" : "bg-white"}`}
+              className={`${chip} cursor-grab pr-1.5 pl-4 active:cursor-grabbing ${on ? "bg-ink text-white" : "bg-white hover:bg-leaf-50"}`}
             >
               <button type="button" onClick={() => onPick(id)} className="flex items-center gap-2">
                 {c.name}
@@ -376,7 +380,7 @@ function CategoryChips({ v, all, active, onPick, onAdd, onEdit, onReorder }: {
             </div>
           );
         })}
-        <button type="button" onClick={onAdd} className="flex h-[38px] shrink-0 items-center gap-1.5 rounded-full border-[1.5px] border-dashed border-[#c9c9c3] px-3.5 text-[13px] font-bold whitespace-nowrap text-ink/65 hover:bg-white">
+        <button type="button" onClick={onAdd} className="flex h-[38px] shrink-0 items-center gap-1.5 rounded-full border-[1.5px] border-dashed border-[#c9c9c3] px-3.5 text-[13px] font-bold whitespace-nowrap text-ink/65 hover:border-leaf-500 hover:bg-white hover:text-leaf-600">
           <Plus className="size-3.5" /> Category
         </button>
       </div>
@@ -406,7 +410,7 @@ function Switch({ on, onChange, label, red, disabled }: { on: boolean; onChange:
   );
 }
 
-function DishTile({ d, active, soldOut, onPick, onSoldOut }: { d: Dish; active: boolean; soldOut: boolean; onPick: () => void; onSoldOut: (on: boolean) => void }) {
+function DishTile({ d, i, active, soldOut, onPick, onSoldOut }: { d: Dish; i: number; active: boolean; soldOut: boolean; onPick: () => void; onSoldOut: (on: boolean) => void }) {
   const [busy, setBusy] = useState(false);
   return (
     <div
@@ -415,12 +419,13 @@ function DishTile({ d, active, soldOut, onPick, onSoldOut }: { d: Dish; active: 
       aria-pressed={active}
       onClick={onPick}
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && onPick()}
-      className={`flex cursor-pointer flex-col rounded-3xl bg-white p-2 shadow-soft transition outline-none focus-visible:ring-2 focus-visible:ring-leaf-500 ${active ? "ring-[3px] ring-ink" : "hover:ring-2 hover:ring-line"}`}
+      style={{ "--i": i } as CSSProperties}
+      className={`group rise lift flex cursor-pointer flex-col rounded-3xl bg-white p-2 shadow-soft outline-none focus-visible:ring-2 focus-visible:ring-leaf-500 ${active ? "ring-[3px] ring-ink" : "hover:ring-2 hover:ring-line"}`}
     >
       <div className={`relative aspect-[3/2] overflow-hidden rounded-[18px] bg-leaf-50 ${soldOut || d.hidden ? "grayscale-[.85]" : ""}`}>
-        <Image src={d.image} alt="" fill sizes="(min-width: 1536px) 240px, 220px" className="object-cover" />
+        <Image src={d.image} alt="" fill sizes="(min-width: 1536px) 240px, 220px" className="object-cover transition-transform duration-500 ease-out group-hover:scale-[1.07]" />
         {d.bestseller && <span className="absolute top-2 left-2 rounded-full bg-white px-2 py-0.5 text-[10.5px] font-extrabold text-[#a56d0a]">★ Bestseller</span>}
-        <span className="absolute top-2 right-2 grid size-[30px] place-items-center rounded-full bg-white text-ink/75">
+        <span className="absolute top-2 right-2 grid size-[30px] place-items-center rounded-full bg-white text-ink/75 opacity-80 transition duration-300 group-hover:scale-110 group-hover:bg-ink group-hover:text-white group-hover:opacity-100">
           <Pencil className="size-3.5" />
         </span>
         {d.hidden ? (
@@ -526,7 +531,7 @@ function Editor({ v, dish, initial, post, onSaved, onCancelNew, onPhotoError }: 
 
   return (
     <form
-      className="flex min-h-0 flex-col rounded-3xl bg-white shadow-soft"
+      className="flex min-h-0 animate-[rise_.45s_backwards] flex-col rounded-3xl bg-white shadow-soft"
       onSubmit={(e) => {
         e.preventDefault();
         if (ok && !busy && !uploading) void save();

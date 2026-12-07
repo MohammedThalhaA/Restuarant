@@ -33,14 +33,15 @@ export function LiveSales({ today }: { today: CounterView["today"] }) {
   const [tx, ty] = pts.at(-1)!;
 
   return (
-    <div className="relative shrink-0 rounded-[26px] bg-ink px-[22px] py-5 text-white shadow-lift">
+    <div className="lift relative shrink-0 overflow-hidden rounded-[26px] bg-ink px-[22px] py-5 text-white shadow-lift">
+      <span aria-hidden="true" className="pointer-events-none absolute -top-20 -left-16 size-56 rounded-full bg-[#9fd35a]/10 blur-3xl" />
       <h2 className="flex items-center gap-2.5 text-[18px] font-extrabold">
         <BarChart3 className="size-5" /> Live sales
         <span className="ml-auto flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-bold">
-          <i className="size-[7px] rounded-full bg-[#9fd35a]" /> Live
+          <i className="size-[7px] animate-pulse-dot rounded-full bg-[#9fd35a]" /> Live
         </span>
       </h2>
-      <div className="absolute top-[58px] right-[52px] z-10 rounded-xl bg-white px-3 py-1.5 text-[13px] font-extrabold whitespace-nowrap text-ink shadow-lift">
+      <div key={last.sales} className="absolute top-[58px] right-[52px] z-10 animate-[pop-in_.5s_backwards] rounded-xl bg-white px-3 py-1.5 text-[13px] font-extrabold whitespace-nowrap text-ink shadow-lift">
         {rupees(last.sales)} this hour
         <small className={`block text-[11px] font-bold ${change === null || change >= 0 ? "text-leaf-600" : "text-nonveg"}`}>
           {change === null ? `${rupees(today.sales)} today` : `${change >= 0 ? "↑" : "↓"} ${Math.abs(change)}% vs last hour`}
@@ -55,7 +56,7 @@ export function LiveSales({ today }: { today: CounterView["today"] }) {
               <stop offset="1" stopColor="#9fd35a" stopOpacity="0" />
             </linearGradient>
           </defs>
-          <path d={`${line} L${W - PAD},${H} L${PAD},${H} Z`} fill="url(#salesFill)" />
+          <path d={`${line} L${W - PAD},${H} L${PAD},${H} Z`} fill="url(#salesFill)" className="animate-[rise_.9s_backwards]" />
           <path d={line} fill="none" stroke="#b5e07a" strokeWidth="3" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           <line x1={tx} x2={tx} y1={ty} y2={H} stroke="#fff" strokeOpacity=".2" strokeDasharray="3 4" vectorEffect="non-scaling-stroke" />
         </svg>
@@ -64,8 +65,8 @@ export function LiveSales({ today }: { today: CounterView["today"] }) {
           return (
             <span
               key={i}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-white ${big ? "size-3.5 border-[3px]" : "size-2 border-2"} border-[#9fd35a]`}
-              style={{ left: `${(x / W) * 100}%`, top: `${(y / H) * 100}%` }}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 animate-[pop-in_.5s_backwards] rounded-full bg-white ${big ? "size-3.5 border-[3px] shadow-[0_0_0_6px_rgb(159_211_90/0.25)]" : "size-2 border-2"} border-[#9fd35a]`}
+              style={{ left: `${(x / W) * 100}%`, top: `${(y / H) * 100}%`, animationDelay: `${150 + i * 70}ms` }}
             />
           );
         })}

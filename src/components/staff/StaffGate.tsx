@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { motion } from "motion/react";
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { motion, useAnimationControls } from "motion/react";
 import { Loader2 } from "lucide-react";
 
 /**
@@ -26,18 +26,35 @@ export function StaffGate({ title, icon, children }: { title: string; icon: Reac
 
   if (staff === null) {
     return (
-      <div className="grid h-dvh place-items-center bg-backdrop">
-        <Loader2 className="size-8 animate-spin text-muted" />
+      <div role="status" aria-label="Loading" className="grid h-dvh place-items-center bg-backdrop">
+        <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.4 }} className="flex flex-col items-center gap-4">
+          <span className="relative grid size-20 place-items-center rounded-full bg-white text-leaf-600 shadow-lift">
+            <span aria-hidden="true" className="absolute inset-0 animate-spin rounded-full border-[3px] border-leaf-100 border-t-leaf-500" />
+            <svg className="size-9 animate-[pop-in_.6s_backwards]" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
+              <path d="M6 34h36" />
+              <path d="M10 34a14 14 0 0 1 28 0" />
+              <path d="M24 14v-4M21 10h6" />
+            </svg>
+          </span>
+          <span className="flex gap-1.5" aria-hidden="true">
+            {[0, 1, 2].map((i) => (
+              <i key={i} className="size-2 animate-bounce rounded-full bg-leaf-500" style={{ animationDelay: `${i * 0.15}s` }} />
+            ))}
+          </span>
+        </motion.div>
       </div>
     );
   }
   return staff ? children(signedOut) : <PinScreen title={title} icon={icon} onDone={() => setStaff(true)} />;
 }
 
+const key = "rise h-14 rounded-2xl bg-surface text-[20px] font-extrabold hover:-translate-y-0.5 hover:bg-leaf-50 hover:shadow-soft";
+
 function PinScreen({ title, icon, onDone }: { title: string; icon: ReactNode; onDone: () => void }) {
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const shake = useAnimationControls();
 
   const submit = async (value: string) => {
     setBusy(true);
@@ -49,6 +66,7 @@ function PinScreen({ title, icon, onDone }: { title: string; icon: ReactNode; on
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't sign in");
       setPin("");
+      void shake.start({ x: [0, -12, 10, -8, 6, 0], transition: { duration: 0.45 } });
     } finally {
       setBusy(false);
     }
@@ -60,13 +78,25 @@ function PinScreen({ title, icon, onDone }: { title: string; icon: ReactNode; on
 
   return (
     <div className="grid h-dvh place-items-center bg-backdrop p-6">
-      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-[380px] rounded-[32px] bg-white p-7 text-center shadow-lift">
-        <div className="mx-auto grid size-16 place-items-center rounded-full bg-leaf-100 text-leaf-600">
+      <motion.div
+        initial={{ opacity: 0, y: 24, scale: 0.97 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+        className="w-full max-w-[380px] rounded-[32px] bg-white p-7 text-center shadow-lift"
+      >
+        <motion.div
+          initial={{ scale: 0.6, rotate: -12, opacity: 0 }}
+          animate={{ scale: 1, rotate: 0, opacity: 1 }}
+          transition={{ type: "spring", stiffness: 320, damping: 18, delay: 0.1 }}
+          className="relative mx-auto grid size-16 place-items-center rounded-full bg-leaf-100 text-leaf-600"
+        >
+          <span aria-hidden="true" className="absolute inset-0 animate-ring rounded-full" />
           {icon}
-        </div>
-        <h1 className="mt-4 text-[22px] font-extrabold tracking-tight">{title}</h1>
-        <p className="mt-1 text-[13px] text-muted">Enter the staff PIN</p>
-        <form
+        </motion.div>
+        <h1 className="rise mt-4 text-[22px] font-extrabold tracking-tight" style={{ "--i": 2 } as CSSProperties}>{title}</h1>
+        <p className="rise mt-1 text-[13px] text-muted" style={{ "--i": 3 } as CSSProperties}>Enter the staff PIN</p>
+        <motion.form
+          animate={shake}
           onSubmit={(e) => {
             e.preventDefault();
             if (pin.length >= 4) void submit(pin);
@@ -79,26 +109,31 @@ function PinScreen({ title, icon, onDone }: { title: string; icon: ReactNode; on
             type="password"
             autoFocus
             aria-label="Staff PIN"
-            className="mt-5 h-14 w-full rounded-2xl bg-surface text-center text-[26px] font-extrabold tracking-[0.5em] outline-none"
+            className={`mt-5 h-14 w-full rounded-2xl bg-surface text-center text-[26px] font-extrabold tracking-[0.5em] outline-none focus:bg-white focus:ring-2 ${error ? "ring-2 ring-nonveg/40" : "focus:ring-leaf-500/50"}`}
           />
           <div className="mt-4 grid grid-cols-3 gap-2.5">
-            {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
-              <button key={d} type="button" onClick={() => press(d)} className="h-14 rounded-2xl bg-surface text-[20px] font-extrabold active:scale-95">
+            {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d, i) => (
+              <button key={d} type="button" onClick={() => press(d)} style={{ "--i": i + 4 } as CSSProperties} className={key}>
                 {d}
               </button>
             ))}
-            <button type="button" onClick={() => setPin((p) => p.slice(0, -1))} className="h-14 rounded-2xl bg-surface text-[14px] font-bold active:scale-95">
+            <button type="button" onClick={() => setPin((p) => p.slice(0, -1))} style={{ "--i": 13 } as CSSProperties} className={`${key} text-[14px]! font-bold!`}>
               Delete
             </button>
-            <button type="button" onClick={() => press("0")} className="h-14 rounded-2xl bg-surface text-[20px] font-extrabold active:scale-95">
+            <button type="button" onClick={() => press("0")} style={{ "--i": 14 } as CSSProperties} className={key}>
               0
             </button>
-            <button type="submit" disabled={pin.length < 4 || busy} className="h-14 rounded-2xl bg-ink text-[15px] font-bold text-white disabled:opacity-40">
+            <button
+              type="submit"
+              disabled={pin.length < 4 || busy}
+              style={{ "--i": 15 } as CSSProperties}
+              className="rise h-14 rounded-2xl bg-ink text-[15px] font-bold text-white hover:bg-ink-soft hover:shadow-nav disabled:opacity-40"
+            >
               {busy ? <Loader2 className="mx-auto size-5 animate-spin" /> : "Open"}
             </button>
           </div>
-        </form>
-        {error && <p className="mt-3 text-[13px] font-bold text-nonveg">{error}</p>}
+        </motion.form>
+        {error && <p className="mt-3 animate-[pop-in_.35s_backwards] text-[13px] font-bold text-nonveg">{error}</p>}
       </motion.div>
     </div>
   );

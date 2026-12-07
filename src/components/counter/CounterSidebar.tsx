@@ -2,20 +2,25 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ChefHat, LayoutDashboard, LogOut, Maximize, Minimize, QrCode, Smartphone, UtensilsCrossed } from "lucide-react";
+import { usePathname } from "next/navigation";
+import { motion } from "motion/react";
+import { LayoutDashboard, LogOut, Maximize, Minimize, QrCode, UtensilsCrossed } from "lucide-react";
 import { RESTAURANT } from "@/lib/restaurant";
 
-export type CounterPage = "dashboard" | "tables" | "menu";
-
-const NAV: { id: CounterPage; href: string; label: string; icon: typeof LayoutDashboard }[] = [
-  { id: "dashboard", href: "/counter", label: "Dashboard", icon: LayoutDashboard },
-  { id: "tables", href: "/counter/tables", label: "Tables & QR", icon: QrCode },
-  { id: "menu", href: "/counter/menu", label: "Menu", icon: UtensilsCrossed },
+const NAV: { href: string; label: string; icon: typeof LayoutDashboard }[] = [
+  { href: "/counter", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/counter/tables", label: "Tables & QR", icon: QrCode },
+  { href: "/counter/menu", label: "Menu", icon: UtensilsCrossed },
 ];
 
-/** Dark sidebar shared by every counter page (same staff sign-in). */
-export function CounterSidebar({ active, kitchenNew = 0, onSignedOut }: { active: CounterPage; kitchenNew?: number; onSignedOut: () => void }) {
+/**
+ * Dark sidebar of the counter (cashier) screens. It stays on screen while the pages change,
+ * and the green pill slides to the page you open. The kitchen is its own screen (/kitchen).
+ */
+export function CounterSidebar({ onSignedOut }: { onSignedOut: () => void }) {
+  const path = usePathname();
   const [full, setFull] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
     const onFs = () => setFull(Boolean(document.fullscreenElement));
@@ -24,42 +29,51 @@ export function CounterSidebar({ active, kitchenNew = 0, onSignedOut }: { active
     return () => document.removeEventListener("fullscreenchange", onFs);
   }, []);
 
-  const item = "flex h-[46px] items-center gap-3.5 rounded-[14px] px-4";
   return (
     <aside className="relative flex w-[190px] shrink-0 flex-col overflow-hidden rounded-r-[28px] bg-gradient-to-b from-[#262626] to-ink px-3.5 pt-8 pb-5 text-white print:hidden">
       <span aria-hidden="true" className="absolute bottom-40 -left-10 size-56 rounded-full bg-white/[.04]" />
-      <div className="mb-10 text-center">
-        <svg className="mx-auto mb-2 size-[52px] text-[#9fd35a]" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
+      <span aria-hidden="true" className="absolute -top-16 -right-16 size-40 rounded-full bg-leaf-500/10 blur-2xl" />
+      <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }} className="mb-10 text-center">
+        <svg className="mx-auto mb-2 size-[52px] text-[#9fd35a] drop-shadow-[0_6px_14px_rgb(159_211_90/0.35)]" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
           <path d="M6 34h36" />
           <path d="M10 34a14 14 0 0 1 28 0" />
           <path d="M24 14v-4M21 10h6" />
         </svg>
         <b className="block text-[19px] leading-tight font-extrabold tracking-tight">{RESTAURANT.name}</b>
         <small className="text-[11px] font-semibold text-white/55">Counter</small>
-      </div>
+      </motion.div>
+
       <nav className="flex flex-col gap-1.5 text-[14px] font-semibold">
-        {NAV.map(({ id, href, label, icon: Icon }) =>
-          id === active ? (
-            <span key={id} aria-current="page" className={`${item} bg-gradient-to-r from-leaf-500 to-leaf-500/60 font-bold shadow-[0_8px_20px_rgb(0_0_0/0.18)]`}>
-              <Icon className="size-5" /> {label}
-            </span>
-          ) : (
-            <Link key={id} href={href} className={`${item} text-white/80 hover:bg-white/10`}>
-              <Icon className="size-5" /> {label}
-            </Link>
-          ),
-        )}
-        <Link href="/kitchen" className={`${item} text-white/80 hover:bg-white/10`}>
-          <ChefHat className="size-5" /> Kitchen
-          {kitchenNew > 0 && <span className="ml-auto rounded-full bg-spice px-2 text-[10.5px] font-extrabold">{kitchenNew}</span>}
-        </Link>
-        <a href="/table/1" target="_blank" rel="noreferrer" className={`${item} text-white/80 hover:bg-white/10`}>
-          <Smartphone className="size-5" /> Guest menu
-        </a>
+        {NAV.map(({ href, label, icon: Icon }, i) => {
+          const active = path === href;
+          return (
+            <motion.div key={href} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.08 + i * 0.05, duration: 0.4 }}>
+              <Link
+                href={href}
+                aria-current={active ? "page" : undefined}
+                className={`group relative flex h-[46px] items-center gap-3.5 rounded-[14px] px-4 ${active ? "font-bold text-white" : "text-white/75 hover:bg-white/[.07] hover:text-white"}`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="counter-nav-pill"
+                    transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                    className="absolute inset-0 rounded-[14px] bg-gradient-to-r from-leaf-500 to-leaf-500/60 shadow-[0_8px_20px_rgb(0_0_0/0.18)]"
+                  />
+                )}
+                <Icon className={`relative size-5 transition-transform duration-300 ${active ? "" : "group-hover:scale-110"}`} />
+                <span className="relative">{label}</span>
+              </Link>
+            </motion.div>
+          );
+        })}
       </nav>
+
       <div className="relative mt-auto rounded-[20px] border border-white/10 bg-white/[.08] p-4 text-center">
+        <span className="mx-auto mb-2 flex w-fit items-center gap-1.5 rounded-full bg-leaf-500/15 px-2.5 py-1 text-[10.5px] font-bold text-[#b6e07a]">
+          <i className="size-1.5 animate-pulse-dot rounded-full bg-[#9fd35a]" /> Live
+        </span>
         <b className="block text-[13.5px] font-extrabold">Signed in as staff</b>
-        <small className="mt-0.5 mb-3 block text-[11px] font-semibold text-white/60">Same PIN as the kitchen</small>
+        <small className="mt-0.5 mb-3 block text-[11px] font-semibold text-white/60">Counter · this device</small>
         <div className="flex justify-center gap-2">
           <button
             type="button"
@@ -72,13 +86,15 @@ export function CounterSidebar({ active, kitchenNew = 0, onSignedOut }: { active
           </button>
           <button
             type="button"
+            disabled={leaving}
             onClick={async () => {
+              setLeaving(true);
               await fetch("/api/staff", { method: "DELETE" });
               onSignedOut();
             }}
-            className="flex h-9 items-center gap-1.5 rounded-full bg-leaf-500 px-3 text-[11.5px] font-bold whitespace-nowrap hover:bg-leaf-600"
+            className="flex h-9 items-center gap-1.5 rounded-full bg-leaf-500 px-3 text-[11.5px] font-bold whitespace-nowrap hover:bg-leaf-600 hover:shadow-[0_6px_16px_rgb(127_165_58/0.4)] disabled:opacity-60"
           >
-            <LogOut className="size-3.5" /> Sign out
+            <LogOut className="size-3.5" /> {leaving ? "Signing out…" : "Sign out"}
           </button>
         </div>
       </div>

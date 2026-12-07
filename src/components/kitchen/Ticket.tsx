@@ -57,7 +57,7 @@ export function Ticket({
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, scale: 0.95 }}
       transition={{ type: "spring", stiffness: 380, damping: 30 }}
-      className={`rounded-[24px] border-2 p-3.5 shadow-soft ${
+      className={`rounded-[24px] border-2 p-3.5 shadow-soft transition-[box-shadow,translate,border-color] duration-300 hover:-translate-y-0.5 hover:shadow-lift ${
         t.status === "ready" ? "bg-leaf-50" : "bg-white"
       } ${late ? "border-nonveg" : fresh ? "border-ink" : "border-transparent"}`}
     >
@@ -70,7 +70,7 @@ export function Ticket({
           <p className="truncate text-[14.5px] font-extrabold">
             Order #{t.code}
             {t.round > 1 && <span className="font-semibold text-muted"> · round {t.round}</span>}
-            {fresh && <span className="ml-1.5 rounded-full bg-leaf-500 px-1.5 py-0.5 align-[2px] text-[10px] text-white">NEW</span>}
+            {fresh && <span className="ml-1.5 animate-pulse rounded-full bg-leaf-500 px-1.5 py-0.5 align-[2px] text-[10px] text-white">NEW</span>}
           </p>
           <p className="truncate text-[11.5px] font-semibold text-muted">
             {t.status === "new"
@@ -137,10 +137,10 @@ export function Ticket({
       <div className="mt-3 flex items-center gap-2.5">
         {t.status === "new" && (
           <>
-            <button type="button" disabled={busy} onClick={() => act("start", t.id)} className="flex h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-ink text-[14px] font-bold text-white disabled:opacity-60">
-              <Flame className="size-[18px]" /> Start cooking
+            <button type="button" disabled={busy} onClick={() => act("start", t.id)} className="group flex h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-ink text-[14px] font-bold text-white hover:bg-ink-soft hover:shadow-nav disabled:opacity-60">
+              <Flame className="size-[18px] transition-transform duration-300 group-hover:scale-125 group-hover:-rotate-12" /> Start cooking
             </button>
-            <button type="button" onClick={() => printTicket(t)} title="Print ticket" aria-label="Print ticket" className="grid size-[46px] place-items-center rounded-full bg-surface">
+            <button type="button" onClick={() => printTicket(t)} title="Print ticket" aria-label="Print ticket" className="grid size-[46px] place-items-center rounded-full bg-surface hover:bg-line">
               <Printer className="size-[18px]" />
             </button>
           </>
@@ -153,7 +153,7 @@ export function Ticket({
                 <motion.div className="h-full rounded-full bg-spice" animate={{ width: `${(done / t.items.length) * 100}%` }} />
               </div>
             </div>
-            <button type="button" disabled={busy} onClick={() => act("all-ready", t.id)} className="h-[46px] rounded-full bg-leaf-500 px-5 text-[14px] font-bold text-white disabled:opacity-60">
+            <button type="button" disabled={busy} onClick={() => act("all-ready", t.id)} className="h-[46px] rounded-full bg-leaf-500 px-5 text-[14px] font-bold text-white hover:bg-leaf-600 hover:shadow-[0_8px_20px_rgb(127_165_58/0.4)] disabled:opacity-60">
               Mark all ready
             </button>
           </>
@@ -166,11 +166,11 @@ export function Ticket({
               </span>
               {waiterName.split(" ")[0]} notified
             </span>
-            <button type="button" disabled={busy} onClick={() => act("picked", t.id)} className="h-[46px] flex-1 rounded-full border-[1.5px] border-ink/12 bg-white text-[14px] font-bold disabled:opacity-60">
+            <button type="button" disabled={busy} onClick={() => act("picked", t.id)} className="h-[46px] flex-1 rounded-full border-[1.5px] border-ink/12 bg-white text-[14px] font-bold hover:border-ink hover:bg-ink hover:text-white disabled:opacity-60">
               Picked up
             </button>
-            <button type="button" disabled={busy} onClick={() => act("back-to-cooking", t.id)} title="Send back to cooking" aria-label="Send back to cooking" className="grid size-[46px] place-items-center rounded-full bg-white">
-              <RotateCcw className="size-[17px]" />
+            <button type="button" disabled={busy} onClick={() => act("back-to-cooking", t.id)} title="Send back to cooking" aria-label="Send back to cooking" className="group grid size-[46px] place-items-center rounded-full bg-white hover:bg-surface">
+              <RotateCcw className="size-[17px] transition-transform duration-500 group-hover:-rotate-180" />
             </button>
           </>
         )}

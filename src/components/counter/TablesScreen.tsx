@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, Check, Download, Globe, Loader2, Pencil, Plus, Printer, RefreshCw, Trash2, Users, Wifi, X } from "lucide-react";
+import { CountUp } from "@/components/ui/CountUp";
 import { useLive, useServerNow } from "@/lib/use-live";
 import type { TablesView } from "@/server/tables";
-import { CounterSidebar } from "./CounterSidebar";
+import { PageSkeleton, useCounterSignOut } from "./CounterShell";
 import { PrintSheet, pageCss } from "./PrintSheet";
 import { CARD_STYLES, QrSvg, TableCard, downloadQrPng, type CardData, type CardStyle } from "./QrCard";
 import { STATUS, ago } from "./status";
@@ -21,7 +22,8 @@ const KIND = {
 
 const bare = (url: string) => url.replace(/^https?:\/\//, "");
 
-export function TablesScreen({ onSignedOut }: { onSignedOut: () => void }) {
+export function TablesScreen() {
+  const onSignedOut = useCounterSignOut();
   const live = useLive<TablesView>("/api/counter/tables", 4000);
   const now = useServerNow(live.offset, 15_000);
   const v = live.data;
@@ -82,11 +84,7 @@ export function TablesScreen({ onSignedOut }: { onSignedOut: () => void }) {
   }, [printing, style, post]);
 
   if (!v) {
-    return (
-      <div className="grid h-dvh place-items-center bg-backdrop text-[14px] font-semibold text-muted">
-        {live.error ? live.error : "Opening tables…"}
-      </div>
-    );
+    return <PageSkeleton error={live.error} cards={2} tiles={6} />;
   }
 
   const rows = v.tables;
@@ -97,29 +95,28 @@ export function TablesScreen({ onSignedOut }: { onSignedOut: () => void }) {
 
   return (
     <>
-      <div className="flex h-dvh overflow-hidden bg-[radial-gradient(1200px_640px_at_42%_45%,#fff_0%,var(--color-backdrop)_72%)] text-ink print:hidden">
-        <CounterSidebar active="tables" onSignedOut={onSignedOut} />
+      <div className="flex min-w-0 flex-1 overflow-hidden print:hidden">
 
         <main className="flex min-w-0 flex-1 flex-col gap-4 py-6 pr-6 pl-9">
-          <header className="flex shrink-0 items-center gap-3.5">
+          <header className="rise flex shrink-0 items-center gap-3.5">
             <div className="min-w-0">
               <h1 className="text-[25px] leading-tight font-extrabold tracking-tight">Tables &amp; QR codes</h1>
               <p className="mt-1 truncate text-[13.5px] font-medium text-muted">Every table gets its own QR code. Print the cards and put one on each table stand.</p>
             </div>
-            <button type="button" onClick={() => setDialog({ kind: "add" })} className="ml-auto flex h-12 shrink-0 items-center gap-2 rounded-full bg-white px-6 text-[14.5px] font-extrabold shadow-soft hover:bg-surface">
-              <Plus className="size-[18px]" /> Add table
+            <button type="button" onClick={() => setDialog({ kind: "add" })} className="group ml-auto flex h-12 shrink-0 items-center gap-2 rounded-full bg-white px-6 text-[14.5px] font-extrabold shadow-soft hover:bg-surface hover:shadow-lift">
+              <Plus className="size-[18px] transition-transform duration-300 group-hover:rotate-90" /> Add table
             </button>
             <button
               type="button"
               disabled={!rows.length}
               onClick={() => setPrinting(rows.map((t) => t.table))}
-              className="flex h-12 shrink-0 items-center gap-2 rounded-full bg-ink px-6 text-[14.5px] font-extrabold whitespace-nowrap text-white hover:bg-ink-soft disabled:opacity-50"
+              className="flex h-12 shrink-0 items-center gap-2 rounded-full bg-ink px-6 text-[14.5px] font-extrabold whitespace-nowrap text-white hover:bg-ink-soft hover:shadow-nav disabled:opacity-50"
             >
               <Printer className="size-[18px]" /> Print all {rows.length} {rows.length === 1 ? "card" : "cards"}
             </button>
           </header>
 
-          <section className="grid shrink-0 grid-cols-[minmax(0,1fr)_400px] gap-4 2xl:grid-cols-[minmax(0,1fr)_420px]">
+          <section style={{ "--i": 1 } as CSSProperties} className="rise grid shrink-0 grid-cols-[minmax(0,1fr)_400px] gap-4 2xl:grid-cols-[minmax(0,1fr)_420px]">
             <AddressCard v={v} post={post} />
             <div className="grid grid-cols-2 gap-4">
               <Fact icon={<TableIcon />} label="Tables" value={rows.length} />
@@ -130,9 +127,10 @@ export function TablesScreen({ onSignedOut }: { onSignedOut: () => void }) {
           <section className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_400px] gap-4 2xl:grid-cols-[minmax(0,1fr)_420px]">
             <div className="flex min-h-0 flex-col gap-3.5">
               <div className="-m-1.5 grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-3.5 overflow-y-auto p-1.5 xl:grid-cols-3">
-                {rows.map((t) => (
+                {rows.map((t, i) => (
                   <TableTile
                     key={t.table}
+                    i={i + 2}
                     t={t}
                     now={now}
                     active={shown?.table === t.table}
@@ -148,18 +146,19 @@ export function TablesScreen({ onSignedOut }: { onSignedOut: () => void }) {
                 <button
                   type="button"
                   onClick={() => setDialog({ kind: "add" })}
-                  className="grid min-h-[200px] place-items-center rounded-3xl border-2 border-dashed border-leaf-300 bg-leaf-50/40 text-center hover:bg-leaf-50"
+                  style={{ "--i": rows.length + 2 } as CSSProperties}
+                  className="group rise lift grid min-h-[200px] place-items-center rounded-3xl border-2 border-dashed border-leaf-300 bg-leaf-50/40 text-center hover:border-leaf-500 hover:bg-leaf-50"
                 >
                   <span>
-                    <span className="mx-auto grid size-[52px] place-items-center rounded-full bg-white text-leaf-600 shadow-soft">
-                      <Plus className="size-6" />
+                    <span className="mx-auto grid size-[52px] place-items-center rounded-full bg-white text-leaf-600 shadow-soft transition-transform duration-300 group-hover:scale-110">
+                      <Plus className="size-6 transition-transform duration-300 group-hover:rotate-90" />
                     </span>
                     <b className="mt-3 block text-[16px] font-extrabold text-leaf-600">Add a table</b>
                     <small className="text-[12px] font-semibold text-muted">Number, seats — QR made instantly</small>
                   </span>
                 </button>
               </div>
-              <div className="flex shrink-0 items-start gap-3 rounded-[18px] bg-[#fff1ea] px-[18px] py-3 text-[12.5px] leading-snug font-medium text-ink/80">
+              <div className="rise flex shrink-0 items-start gap-3 rounded-[18px] bg-[#fff1ea] px-[18px] py-3 text-[12.5px] leading-snug font-medium text-ink/80">
                 <AlertTriangle className="mt-0.5 size-5 shrink-0 text-spice" />
                 <span>
                   <b className="font-extrabold text-ink">Each QR has a secret code.</b> Typing a table number in the browser won&apos;t work — only the printed QR does. If a QR gets
@@ -180,7 +179,7 @@ export function TablesScreen({ onSignedOut }: { onSignedOut: () => void }) {
                 onPrint={() => setPrinting([shown.table])}
               />
             ) : (
-              <div className="grid place-items-center rounded-3xl bg-white p-6 text-center text-[13px] font-semibold text-muted shadow-soft">Add a table to see its card.</div>
+              <div className="rise grid place-items-center rounded-3xl bg-white p-6 text-center text-[13px] font-semibold text-muted shadow-soft">Add a table to see its card.</div>
             )}
           </section>
         </main>
@@ -263,11 +262,13 @@ function TableIcon() {
 
 function Fact({ icon, label, value }: { icon: ReactNode; label: string; value: number }) {
   return (
-    <div className="flex items-center gap-3.5 rounded-3xl bg-white px-5 shadow-soft">
-      <span className="grid size-12 shrink-0 place-items-center rounded-full bg-gradient-to-br from-leaf-500 to-leaf-600 text-white">{icon}</span>
+    <div className="group lift flex items-center gap-3.5 rounded-3xl bg-white px-5 shadow-soft">
+      <span className="grid size-12 shrink-0 place-items-center rounded-full bg-gradient-to-br from-leaf-500 to-leaf-600 text-white transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-6">{icon}</span>
       <span>
         <small className="block text-[12.5px] font-semibold text-muted">{label}</small>
-        <b className="text-[24px] leading-tight font-extrabold">{value}</b>
+        <b className="text-[24px] leading-tight font-extrabold">
+          <CountUp value={value} />
+        </b>
       </span>
     </div>
   );
@@ -331,7 +332,7 @@ function AddressCard({ v, post }: { v: TablesView; post: (p: Record<string, unkn
   }
 
   return (
-    <div className="flex min-h-[82px] items-center gap-4 rounded-3xl bg-white px-5 py-3 shadow-soft">
+    <div className="lift flex min-h-[82px] items-center gap-4 rounded-3xl bg-white px-5 py-3 shadow-soft">
       <span className="grid size-12 shrink-0 place-items-center rounded-full bg-leaf-50 text-leaf-600">
         <Globe className="size-6" />
       </span>
@@ -415,8 +416,9 @@ function Pill({ color, bg, label }: { color: string; bg: string; label: string }
   );
 }
 
-function TableTile({ t, now, active, onPick, onEdit, onPrint, onNewCode }: {
+function TableTile({ t, i, now, active, onPick, onEdit, onPrint, onNewCode }: {
   t: Row;
+  i: number;
   now: number;
   active: boolean;
   onPick: () => void;
@@ -431,9 +433,10 @@ function TableTile({ t, now, active, onPick, onEdit, onPrint, onNewCode }: {
       onClick={onPick}
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && onPick()}
       aria-pressed={active}
-      className={`relative grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] gap-x-3 rounded-3xl bg-white p-3.5 shadow-soft transition outline-none focus-visible:ring-2 focus-visible:ring-leaf-500 2xl:gap-x-4 2xl:p-4 ${active ? "ring-[3px] ring-ink" : "hover:ring-2 hover:ring-line"}`}
+      style={{ "--i": i } as CSSProperties}
+      className={`group rise lift relative grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] gap-x-3 rounded-3xl bg-white p-3.5 shadow-soft outline-none focus-visible:ring-2 focus-visible:ring-leaf-500 2xl:gap-x-4 2xl:p-4 ${active ? "ring-[3px] ring-ink" : "hover:ring-2 hover:ring-line"}`}
     >
-      <div className="relative size-[84px] shrink-0 rounded-2xl bg-white p-1.5 shadow-[0_0_0_1.5px_var(--color-line)] 2xl:size-[100px]">
+      <div className="relative size-[84px] shrink-0 rounded-2xl bg-white p-1.5 shadow-[0_0_0_1.5px_var(--color-line)] transition-transform duration-300 group-hover:scale-[1.04] group-hover:-rotate-2 2xl:size-[100px]">
         <QrSvg text={t.url} className="size-full" />
         <span className="absolute top-1/2 left-1/2 grid size-6 -translate-1/2 place-items-center rounded-lg border-[3px] border-white bg-leaf-500 text-white 2xl:size-7">
           <svg className="size-3 2xl:size-3.5" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round" aria-hidden="true">
@@ -475,9 +478,9 @@ function TableTile({ t, now, active, onPick, onEdit, onPrint, onNewCode }: {
             e.stopPropagation();
             onNewCode();
           }}
-          className="flex h-9 items-center justify-center gap-1.5 rounded-full bg-surface text-[12.5px] font-extrabold whitespace-nowrap hover:bg-line"
+          className="group/new flex h-9 items-center justify-center gap-1.5 rounded-full bg-surface text-[12.5px] font-extrabold whitespace-nowrap hover:bg-line"
         >
-          <RefreshCw className="size-3.5" /> New code
+          <RefreshCw className="size-3.5 transition-transform duration-500 group-hover/new:rotate-180" /> New code
         </button>
       </div>
       <button
@@ -513,7 +516,7 @@ function Preview({ d, style, onStyle, showWifi, onWifi, showSeats, onSeats, onPr
     sticker: "min(13px, calc(100cqh / 23), calc(100cqw / 23))",
   }[style];
   return (
-    <div className="flex min-h-0 flex-col rounded-3xl bg-white p-5 shadow-soft">
+    <div style={{ "--i": 2 } as CSSProperties} className="rise flex min-h-0 flex-col rounded-3xl bg-white p-5 shadow-soft">
       <h2 className="flex items-baseline text-[18px] font-extrabold tracking-tight">
         Card preview <small className="ml-auto text-[12px] font-semibold text-muted">Table {d.table} · {size}</small>
       </h2>
@@ -524,14 +527,15 @@ function Preview({ d, style, onStyle, showWifi, onWifi, showSeats, onSeats, onPr
             type="button"
             aria-pressed={style === s.id}
             onClick={() => onStyle(s.id)}
-            className={`h-9 rounded-xl text-[12.5px] font-bold transition ${style === s.id ? "bg-white text-ink shadow-soft" : "text-muted hover:text-ink"}`}
+            className={`relative h-9 rounded-xl text-[12.5px] font-bold ${style === s.id ? "text-ink" : "text-muted hover:text-ink"}`}
           >
-            {s.label}
+            {style === s.id && <motion.span layoutId="card-style-pill" transition={{ type: "spring", stiffness: 500, damping: 36 }} className="absolute inset-0 rounded-xl bg-white shadow-soft" />}
+            <span className="relative">{s.label}</span>
           </button>
         ))}
       </div>
       <div className="relative my-3.5 grid min-h-[160px] flex-1 place-items-center rounded-[20px] bg-[repeating-linear-gradient(45deg,#f3f4ef_0_12px,#eef0ea_12px_24px)] [container-type:size]">
-        <div className="shadow-[0_18px_40px_rgb(20_20_20/0.18)]" style={{ fontSize: font, borderRadius: style === "sticker" ? "2em" : "1.6em" }}>
+        <div key={`${style}-${d.table}`} className="animate-[pop-in_.45s_backwards] shadow-[0_18px_40px_rgb(20_20_20/0.18)]" style={{ fontSize: font, borderRadius: style === "sticker" ? "2em" : "1.6em" }}>
           <TableCard style={style} d={d} />
         </div>
       </div>
@@ -541,11 +545,11 @@ function Preview({ d, style, onStyle, showWifi, onWifi, showSeats, onSeats, onPr
         <button
           type="button"
           onClick={() => downloadQrPng(d.url, `table-${d.table}-qr.png`)}
-          className="flex h-12 items-center justify-center gap-2 rounded-full bg-white text-[14px] font-extrabold shadow-[0_0_0_1.5px_var(--color-line)] hover:bg-surface"
+          className="flex h-12 items-center justify-center gap-2 rounded-full bg-white text-[14px] font-extrabold shadow-[0_0_0_1.5px_var(--color-line)] hover:bg-surface hover:shadow-[0_0_0_1.5px_var(--color-leaf-300)]"
         >
           <Download className="size-4" /> Download QR
         </button>
-        <button type="button" onClick={onPrint} className="flex h-12 items-center justify-center gap-2 rounded-full bg-leaf-500 text-[14px] font-extrabold text-white hover:bg-leaf-600">
+        <button type="button" onClick={onPrint} className="flex h-12 items-center justify-center gap-2 rounded-full bg-leaf-500 text-[14px] font-extrabold text-white hover:bg-leaf-600 hover:shadow-[0_8px_20px_rgb(127_165_58/0.4)]">
           <Printer className="size-4" /> Print this card
         </button>
       </div>

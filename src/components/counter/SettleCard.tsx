@@ -1,5 +1,6 @@
 "use client";
 
+import { motion } from "motion/react";
 import { useState } from "react";
 import { Check, Loader2, Printer, Sparkles } from "lucide-react";
 import type { CounterTable, PayMethod } from "@/lib/api-types";
@@ -32,7 +33,7 @@ export function SettleCard({ t, now, onPay, onCleaned }: {
     }
   };
 
-  const shell = "relative flex min-h-0 flex-col overflow-hidden rounded-3xl bg-ink px-[22px] py-[18px] text-white";
+  const shell = "lift relative flex min-h-0 flex-col overflow-hidden rounded-3xl bg-ink px-[22px] py-[18px] text-white";
   const circle = <span aria-hidden="true" className="pointer-events-none absolute -top-16 -right-12 size-48 rounded-full bg-white/5" />;
 
   if (!t || t.rounds === 0) {
@@ -50,7 +51,7 @@ export function SettleCard({ t, now, onPay, onCleaned }: {
   return (
     <div className={shell}>
       {circle}
-      <div className="relative flex items-center gap-3">
+      <div key={`${t.table}-${paid}`} className="relative flex animate-[rise_.45s_backwards] items-center gap-3">
         <span className="grid size-[42px] shrink-0 place-items-center rounded-[14px] font-extrabold" style={{ background: STATUS[t.status].color }}>
           T{t.table}
         </span>
@@ -80,7 +81,7 @@ export function SettleCard({ t, now, onPay, onCleaned }: {
             type="button"
             disabled={busy}
             onClick={() => run(() => onCleaned(t.table))}
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-[14px] bg-white text-[14px] font-extrabold text-ink disabled:opacity-60"
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-[14px] bg-white text-[14px] font-extrabold text-ink hover:bg-leaf-100 disabled:opacity-60"
           >
             {busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />} Table wiped — free it
           </button>
@@ -96,9 +97,10 @@ export function SettleCard({ t, now, onPay, onCleaned }: {
                   type="button"
                   aria-pressed={method === m.id}
                   onClick={() => setMethod(m.id)}
-                  className={`h-9 rounded-[11px] text-[13px] font-extrabold transition ${method === m.id ? "bg-white text-ink" : "text-white/80 hover:bg-white/10"}`}
+                  className={`relative h-9 rounded-[11px] text-[13px] font-extrabold ${method === m.id ? "text-ink" : "text-white/80 hover:bg-white/10"}`}
                 >
-                  {m.label}
+                  {method === m.id && <motion.span layoutId="settle-method" transition={{ type: "spring", stiffness: 500, damping: 36 }} className="absolute inset-0 rounded-[11px] bg-white" />}
+                  <span className="relative">{m.label}</span>
                 </button>
               ))}
             </div>
@@ -106,7 +108,7 @@ export function SettleCard({ t, now, onPay, onCleaned }: {
               type="button"
               disabled={busy}
               onClick={() => run(() => onPay(t.table, method))}
-              className="flex h-11 items-center gap-2 rounded-[14px] bg-leaf-500 px-4 text-[14px] font-extrabold text-white hover:bg-leaf-600 disabled:opacity-60"
+              className="flex h-11 items-center gap-2 rounded-[14px] bg-leaf-500 px-4 text-[14px] font-extrabold text-white hover:bg-leaf-600 hover:shadow-[0_8px_20px_rgb(127_165_58/0.45)] disabled:opacity-60"
             >
               {busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />} Collect
             </button>
