@@ -2,8 +2,8 @@
 // idempotent, so it's safe to run on every cold start. Bump SCHEMA_VERSION and add
 // ALTER statements at the end when a table changes.
 //
-//   app_settings ─ key/value settings (QR base address, first-run flags)
-//   restaurant_tables ─ each table, its seats and the secret code printed in its QR
+//   app_settings ─ key/value settings (QR base address, receipt header, floor rooms, first-run flags)
+//   restaurant_tables ─ each table, its seats, the secret code printed in its QR and its spot on the floor plan
 //   menu_categories ─< menu_items       (soft-deleted: old bills still need the names)
 //   menu_photos ─ dish photos uploaded on the counter
 //   table_sessions ─< order_rounds ─< order_items >─ menu_items
@@ -11,7 +11,7 @@
 //   guest_seen ─ last time a guest phone had a table's menu open
 //   game_players, game_rooms, game_wins ─ the table games
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const SCHEMA_SQL = /* sql */ `
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -143,4 +143,10 @@ CREATE TABLE IF NOT EXISTS game_wins (
   wins     integer NOT NULL CHECK (wins >= 0),
   PRIMARY KEY (day, table_no)
 );
+
+-- v2: where each table stands on the counter's floor plan (null position = place it automatically)
+ALTER TABLE restaurant_tables ADD COLUMN IF NOT EXISTS room  text NOT NULL DEFAULT 'main' CHECK (room ~ '^[a-z0-9-]{1,24}$');
+ALTER TABLE restaurant_tables ADD COLUMN IF NOT EXISTS pos_x double precision CHECK (pos_x BETWEEN -500 AND 500);
+ALTER TABLE restaurant_tables ADD COLUMN IF NOT EXISTS pos_z double precision CHECK (pos_z BETWEEN -500 AND 500);
+ALTER TABLE restaurant_tables ADD COLUMN IF NOT EXISTS turn  smallint NOT NULL DEFAULT 0 CHECK (turn IN (0, 90));
 `;

@@ -1,29 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import Image from "next/image";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, Check, HandPlatter, ReceiptText, Settings, Sparkles, Users, UtensilsCrossed, Volume2, VolumeX, IndianRupee, X } from "lucide-react";
-import type { CounterOrder, CounterTable, CounterView, PayMethod } from "@/lib/api-types";
+import { Bell, Check, HandPlatter, IndianRupee, Minus, Pencil, Plus, QrCode, ReceiptText, Settings, Sparkles, Timer, Users, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
+import type { CounterTable, CounterView, PayMethod } from "@/lib/api-types";
 import { chime } from "@/lib/chime";
-import { FLOOR_TABLES, floorTable } from "@/lib/floor";
+import { freeSpot, type Turn } from "@/lib/layout";
 import type { ShopReceiptSettings } from "@/lib/restaurant";
 import { useLive, useServerNow } from "@/lib/use-live";
-import { Floor } from "./Floor";
-import { LiveSales } from "./LiveSales";
 import { CountUp } from "@/components/ui/CountUp";
 import { PageSkeleton, useCounterSignOut } from "./CounterShell";
-import { SettleCard } from "./SettleCard";
+import { FloorScene, type SceneTable } from "./FloorScene";
+import { FocusPanel } from "./FocusPanel";
+import { AddBar, EditActions, EditHints, EditLabel, RoomTabs, TableSettings, addTable, busyTable, draftFrom, layoutPayload, roomId, settle, type Draft, type DraftTable } from "./LayoutEditor";
 import { STATUS, ago, attentionOf, rupees, type Attention } from "./status";
 
 const timeFmt = new Intl.DateTimeFormat("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const greeting = (d: Date) => (d.getHours() < 12 ? "Good morning" : d.getHours() < 17 ? "Good afternoon" : "Good evening");
-const ORDER_PILL: Record<CounterOrder["status"], { label: string; cls: string }> = {
-  new: { label: "New", cls: "bg-surface text-ink" },
-  cooking: { label: "Cooking", cls: "bg-[#fcefd6] text-[#a56d0a]" },
-  ready: { label: "Ready", cls: "bg-[#dcf4f3] text-[#0f7f7f]" },
-  served: { label: "Served", cls: "bg-leaf-100 text-leaf-600" },
-};
+const LEGEND = (["free", "ordered", "cooking", "ready", "eating", "bill", "cleaning"] as const).map((k) => ({ k, ...STATUS[k] }));
+
+interface Editing {
+  /** the floor plan as it was when editing started */
+  base: Draft;
+  draft: Draft;
+  /** earlier drafts, for Undo */
+  past: Draft[];
+}
 
 export function CounterScreen() {
   const onSignedOut = useCounterSignOut();
@@ -31,10 +33,15 @@ export function CounterScreen() {
   const now = useServerNow(live.offset);
   const v = live.data;
   const [picked, setPicked] = useState<number | null>(null);
+  const [roomPick, setRoomPick] = useState<string | null>(null);
   const [bellOpen, setBellOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sound, setSound] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
+  const [layout, setLayout] = useState<Editing | null>(null);
+  const [editPick, setEditPick] = useState<number | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [saving, setSaving] = useState(false);
   const seen = useRef<Set<string> | null>(null);
 
   useEffect(() => {
@@ -64,6 +71,17 @@ export function CounterScreen() {
     return () => clearTimeout(id);
   }, [toast]);
 
+  const editing = layout !== null;
+  const dirty = Boolean(layout && JSON.stringify(layout.base) !== JSON.stringify(layout.draft));
+
+  // don't lose an unsaved floor plan by closing the tab
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
   const post = useCallback(
     async (payload: Record<string, unknown>, done?: string) => {
       try {
@@ -76,12 +94,23 @@ export function CounterScreen() {
     [live],
   );
 
-  const tables = v?.tables ?? [];
-  const byNo = new Map(tables.map((t) => [t.table, t]));
-  // the bill card follows your pick; otherwise the table that has waited longest for its bill
+  const tables = useMemo(() => v?.tables ?? [], [v]);
+  const byNo = useMemo(() => new Map(tables.map((t) => [t.table, t])), [tables]);
+  const rooms = layout ? layout.draft.rooms : v?.rooms ?? [];
+  const room = rooms.find((r) => r.id === roomPick) ?? rooms[0];
+  const roomNow = room?.id ?? "main";
+
+  // the right panel follows your pick; otherwise the table that has waited longest for its bill
   const autoPick = tables.filter((t) => t.status === "bill").sort((a, b) => a.since - b.since)[0] ?? tables.find((t) => t.status === "cleaning");
   const shownNo = picked ?? autoPick?.table ?? null;
   const shown = shownNo !== null ? byNo.get(shownNo) ?? null : null;
+
+  /** Pick a table and show its room. */
+  const pick = (table: number) => {
+    setPicked(table);
+    const r = byNo.get(table)?.place?.room;
+    if (r) setRoomPick(r);
+  };
 
   const pay = (table: number, method: PayMethod) => post({ action: "pay", table, method }, `Table ${table} paid by ${method.toUpperCase()} (test mode)`);
   const cleaned = async (table: number) => {
@@ -91,39 +120,167 @@ export function CounterScreen() {
   const handle = (a: Attention) => {
     if (a.kind === "request") return post({ action: "request-done", table: a.table, at: a.ref }, `Done — Table ${a.table}`);
     if (a.kind === "ready") return post({ action: "picked", roundId: a.ref }, `Table ${a.table} food is on its way`);
-    setPicked(a.table);
+    pick(a.table);
     setBellOpen(false);
   };
 
-  const strip = [...FLOOR_TABLES.map((f) => f.table), ...tables.filter((t) => !floorTable(t.table) && t.status !== "free").map((t) => t.table)];
-  const counts = {
-    busy: tables.filter((t) => t.status !== "free" && t.status !== "cleaning").length,
-    free: tables.filter((t) => t.status === "free").length,
-    cleaning: tables.filter((t) => t.status === "cleaning").length,
+  /* ---------- floor: what the 3D scene shows ---------- */
+  const scene: SceneTable[] = useMemo(() => {
+    const look = (n: number) => {
+      const status = byNo.get(n)?.status ?? "free";
+      return { status, occupied: status !== "free" };
+    };
+    if (layout) return layout.draft.tables.filter((t) => t.room === roomNow).map((t) => ({ table: t.table, seats: t.seats, x: t.x, z: t.z, turn: t.turn, ...look(t.table) }));
+    return tables.flatMap((t) => (t.place && t.seats && t.place.room === roomNow ? [{ table: t.table, seats: t.seats, x: t.place.x, z: t.place.z, turn: t.place.turn, ...look(t.table) }] : []));
+  }, [layout, tables, byNo, roomNow]);
+
+  const roomCounts = useMemo(() => {
+    const out: Record<string, number> = {};
+    const list = layout ? layout.draft.tables.map((t) => t.room) : tables.flatMap((t) => (t.place ? [t.place.room] : []));
+    for (const r of list) out[r] = (out[r] ?? 0) + 1;
+    return out;
+  }, [layout, tables]);
+  const seatsHere = scene.reduce((n, t) => n + t.seats, 0);
+
+  /* ---------- Edit layout ---------- */
+  const change = (fn: (d: Draft) => Draft | string) => {
+    if (!layout) return false;
+    const next = fn(layout.draft);
+    if (typeof next === "string") {
+      setToast(next);
+      return false;
+    }
+    setLayout({ ...layout, draft: next, past: [...layout.past, layout.draft].slice(-50) });
+    return true;
+  };
+  const startEdit = () => {
+    if (!v) return;
+    const d = draftFrom(v);
+    setLayout({ base: d, draft: d, past: [] });
+    setEditPick(null);
+    setZoom(1);
+    setBellOpen(false);
+  };
+  const stopEdit = () => {
+    setLayout(null);
+    setEditPick(null);
+    setZoom(1);
+  };
+  const saveEdit = async () => {
+    if (!layout) return;
+    setSaving(true);
+    try {
+      await live.post("/api/counter", { action: "layout", layout: layoutPayload(layout.base, layout.draft) });
+      stopEdit();
+      setToast("Floor layout saved");
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : "Couldn't save the layout");
+    } finally {
+      setSaving(false);
+    }
+  };
+  const undo = () => {
+    if (!layout?.past.length) return;
+    const prev = layout.past.at(-1)!;
+    setLayout({ ...layout, draft: prev, past: layout.past.slice(0, -1) });
+    if (editPick !== null && !prev.tables.some((t) => t.table === editPick)) setEditPick(null);
+  };
+  const moveTable = (n: number, x: number, z: number) =>
+    change((d) => ({ ...d, tables: d.tables.map((t) => (t.table === n ? { ...t, x, z } : t)) }));
+  const addNew = (seats: number, turn: Turn = 0) => {
+    if (!layout || !v) return;
+    const [d, n] = addTable(layout.draft, v, roomNow, seats, turn);
+    if (change(() => d)) {
+      setEditPick(n);
+      setToast(`Table ${n} added — drag it where it stands`);
+    }
+  };
+  const updateTable = (n: number, patch: Partial<Pick<DraftTable, "seats" | "turn" | "room">>) => {
+    let note: string | null = null;
+    const ok = change((d) => {
+      const cur = d.tables.find((t) => t.table === n);
+      if (!cur) return d;
+      let next: DraftTable = { ...cur, ...patch };
+      if (patch.room && patch.room !== cur.room) {
+        next = { ...next, ...freeSpot(d.tables.filter((t) => t.room === patch.room), next.seats, next.turn) };
+      } else {
+        const [fixed, moved] = settle(d, next);
+        next = fixed;
+        if (moved) note = `Table ${n} moved to a free spot so it fits`;
+      }
+      return { ...d, tables: d.tables.map((t) => (t.table === n ? next : t)) };
+    });
+    if (ok && patch.room) setRoomPick(patch.room);
+    if (ok && note) setToast(note);
+  };
+  const renumber = (n: number, to: number) => {
+    if (!layout || !v) return false;
+    if (to === n) return true;
+    if (!Number.isInteger(to) || to < 1 || to > 999) {
+      setToast("Table numbers go from 1 to 999");
+      return false;
+    }
+    if (layout.draft.tables.some((t) => t.table === to) || v.tables.some((t) => t.table === to)) {
+      setToast(`Table ${to} already exists`);
+      return false;
+    }
+    const ok = change((d) => ({ ...d, tables: d.tables.map((t) => (t.table === n ? { ...t, table: to } : t)) }));
+    if (ok) setEditPick(to);
+    return ok;
+  };
+  const removeTable = (n: number) => {
+    const t = layout?.draft.tables.find((x) => x.table === n);
+    if (!t) return;
+    if (!t.isNew && busyTable(byNo.get(n))) {
+      setToast(`Table ${n} has an open bill — settle it before removing it`);
+      return;
+    }
+    if (change((d) => ({ ...d, tables: d.tables.filter((x) => x.table !== n) }))) {
+      setEditPick(null);
+      setToast(t.isNew ? `Table ${n} removed` : `Table ${n} will be removed when you save`);
+    }
+  };
+  const copyTable = (n: number) => {
+    const t = layout?.draft.tables.find((x) => x.table === n);
+    if (t) addNew(t.seats, t.turn);
+  };
+  const addRoom = (name: string) => {
+    if (rooms.some((r) => r.name.toLowerCase() === name.toLowerCase())) {
+      setToast(`There's already a room called ${name}`);
+      return;
+    }
+    const id = roomId(name, rooms);
+    if (change((d) => ({ ...d, rooms: [...d.rooms, { id, name }] }))) setRoomPick(id);
+  };
+  const removeRoom = (id: string) => {
+    if (change((d) => (d.tables.some((t) => t.room === id) ? "Move this room's tables first" : { ...d, rooms: d.rooms.filter((r) => r.id !== id) })) && roomNow === id) setRoomPick(null);
   };
 
   if (!v) {
     return <PageSkeleton error={live.error} cards={3} tiles={6} />;
   }
 
+  const placed = tables.filter((t) => t.place);
+  const busy = placed.filter((t) => t.status !== "free" && t.status !== "cleaning").length;
+  const cookMin = v.today.avgCookMs ? Math.max(1, Math.round(v.today.avgCookMs / 60_000)) : null;
+  const editT = layout?.draft.tables.find((t) => t.table === editPick) ?? null;
+
   return (
     <div className="flex min-w-0 flex-1 overflow-hidden">
-
-      {/* ---------- main ---------- */}
       <main className="flex min-w-0 flex-1 flex-col gap-4 py-6 pr-6 pl-9">
-        <header className="flex shrink-0 items-start gap-4">
-          <div className="rise min-w-0">
+        {/* ---------- header ---------- */}
+        <header className="flex shrink-0 items-center gap-3">
+          <div className="rise mr-auto min-w-0">
             <h1 className="text-[25px] leading-tight font-extrabold tracking-tight">{greeting(new Date(now))}!</h1>
             <p className="mt-1 truncate text-[13.5px] font-medium text-muted">
               Here&apos;s what&apos;s happening at {v.shop.name} · {timeFmt.format(new Date(now))}
             </p>
           </div>
-          <div className="ml-auto flex gap-3 2xl:gap-4">
-            <Kpi i={1} icon={<UtensilsCrossed className="size-6" />} label="Orders today" value={<CountUp value={v.today.orders} />} />
-            <Kpi i={2} icon={<Users className="size-6" />} label="Tables paid" value={<CountUp value={v.today.tablesServed} />} sub={v.today.avgBill ? `avg ${rupees(v.today.avgBill)}` : undefined} />
-            <Kpi i={3} icon={<IndianRupee className="size-6" />} label="Today's sales" value={<CountUp value={v.today.sales} format={rupees} />} sub="test mode" />
-          </div>
-          <div className="rise relative mt-4 flex items-center gap-2.5" style={{ "--i": 4 } as CSSProperties}>
+          <Stat i={1} green icon={<IndianRupee className="size-[19px]" />} label="Sales today" value={<CountUp value={v.today.sales} format={rupees} />} />
+          <Stat i={2} icon={<UtensilsCrossed className="size-[19px]" />} label="Orders today" value={<CountUp value={v.today.orders} />} />
+          <Stat i={3} icon={<Users className="size-[19px]" />} iconBg="bg-leaf-500" label="Tables busy" value={<>{busy} <span className="text-[12px] text-muted">/ {placed.length}</span></>} />
+          <Stat i={4} className="hidden xl:flex" icon={<Timer className="size-[19px]" />} iconBg="bg-[#e0a43a]" label="Food takes" value={cookMin ? <>{cookMin} <span className="text-[12px] text-muted">min</span></> : "–"} />
+          <div className="rise relative flex items-center gap-2.5" style={{ "--i": 5 } as CSSProperties}>
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
@@ -155,41 +312,123 @@ export function CounterScreen() {
           </div>
         </header>
 
-        <section className="grid min-h-0 flex-1 grid-cols-[1fr_360px] gap-5 2xl:grid-cols-[1fr_440px]">
-          <div className="rise relative grid min-h-0" style={{ "--i": 2 } as CSSProperties}>
-            <Floor view={v} now={now} selected={shownNo} onSelect={setPicked} />
-            {attention.length > 0 && !bellOpen && (
-              <button
-                type="button"
-                onClick={() => setBellOpen(true)}
-                className="absolute top-1 left-1 z-20 flex animate-[pop-in_.45s_backwards] items-center gap-2 rounded-full bg-spice px-3.5 py-2 text-[12.5px] font-extrabold text-white shadow-lift hover:bg-[#e05a2a]"
-              >
-                <span className="size-2 animate-pulse rounded-full bg-white" /> {attention.length} {attention.length === 1 ? "thing needs" : "things need"} you
-              </button>
-            )}
-          </div>
-          <div className="rise flex min-h-0 flex-col gap-4" style={{ "--i": 3 } as CSSProperties}>
-            <LiveSales today={v.today} />
-            <RecentOrders orders={v.recent} now={now} onPick={setPicked} />
-          </div>
-        </section>
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_380px] gap-4 2xl:grid-cols-[minmax(0,1fr)_430px] 2xl:gap-[18px]">
+          {/* ---------- floor ---------- */}
+          <section className="rise flex min-h-0 min-w-0 flex-col gap-3 rounded-3xl border border-white bg-white/90 p-4 shadow-soft" style={{ "--i": 2 } as CSSProperties}>
+            <div className="flex shrink-0 items-center gap-3">
+              <h2 className="text-[19px] font-extrabold tracking-tight">Floor</h2>
+              {editing && (
+                <span className="flex h-[30px] shrink-0 animate-[pop-in_.3s_backwards] items-center gap-1.5 rounded-full bg-leaf-100 px-3 text-[12px] font-extrabold whitespace-nowrap text-leaf-600">
+                  <Pencil className="size-3.5" /> Editing
+                </span>
+              )}
+              <RoomTabs rooms={rooms} counts={roomCounts} active={roomNow} editing={editing} onPick={setRoomPick} onAdd={addRoom} onRemove={removeRoom} />
+              {editing ? (
+                <EditActions canUndo={Boolean(layout?.past.length)} dirty={dirty} saving={saving} onUndo={undo} onCancel={stopEdit} onSave={() => void saveEdit()} />
+              ) : (
+                <button
+                  type="button"
+                  onClick={startEdit}
+                  className="ml-auto flex h-[38px] shrink-0 items-center gap-1.5 rounded-xl border-[1.5px] border-line bg-white px-3.5 text-[13px] font-extrabold whitespace-nowrap text-ink/80 transition hover:border-ink/30 hover:text-ink"
+                >
+                  <Pencil className="size-[15px]" /> Edit layout
+                </button>
+              )}
+            </div>
 
-        <section className="rise grid h-[200px] shrink-0 grid-cols-[250px_1fr_400px] gap-4 2xl:grid-cols-[300px_1fr_440px] 2xl:gap-[18px]" style={{ "--i": 5 } as CSSProperties}>
-          <TableOverview counts={counts} />
-          <div className="lift min-w-0 rounded-3xl border border-white bg-white/90 px-5 py-[18px] shadow-soft">
-            <div className="flex items-center">
-              <h2 className="text-[17px] font-extrabold">Tables right now</h2>
-              <span className="ml-auto text-[12.5px] font-bold text-leaf-600">Tap a table to settle</span>
+            {editing ? <AddBar onAdd={(n) => addNew(n)} /> : <NeedsStrip items={attention} byNo={byNo} onHandle={handle} />}
+
+            <div className="relative min-h-0 flex-1 overflow-hidden rounded-[20px] bg-[#f7f7f2]">
+              <div className="pointer-events-none absolute inset-0 z-[1] rounded-[20px] bg-[radial-gradient(ellipse_75%_70%_at_50%_52%,transparent_62%,rgb(255_255_255/0.55)_100%)]" />
+              <FloorScene
+                tables={scene}
+                selected={editing ? editPick : shownNo}
+                editing={editing}
+                zoom={zoom}
+                fitKey={`${roomNow}|${scene.length}`}
+                onSelect={(n) => (editing ? setEditPick(n) : setPicked(n))}
+                onMove={moveTable}
+                renderLabel={(t, info) =>
+                  editing ? (
+                    <EditLabel
+                      t={t}
+                      isNew={Boolean(layout?.draft.tables.find((x) => x.table === t.table)?.isNew)}
+                      {...info}
+                      onTurn={() => updateTable(t.table, { turn: t.turn === 90 ? 0 : 90 })}
+                      onCopy={() => copyTable(t.table)}
+                      onRemove={() => removeTable(t.table)}
+                    />
+                  ) : (
+                    byNo.get(t.table) && <LiveLabel t={byNo.get(t.table)!} seats={t.seats} selected={info.selected} />
+                  )
+                }
+              />
+              {scene.length === 0 && (
+                <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
+                  <div className="pointer-events-auto rounded-3xl bg-white/90 px-6 py-5 text-center shadow-soft">
+                    <b className="block text-[15px] font-extrabold">No tables in {room?.name ?? "this room"} yet</b>
+                    <p className="mt-1 text-[12.5px] font-medium text-muted">{editing ? "Add one from the bar above." : "Press Edit layout to add tables."}</p>
+                  </div>
+                </div>
+              )}
+              {editing && <div className="pointer-events-none absolute inset-0 z-30 rounded-[20px] shadow-[inset_0_0_0_2px_rgb(127_165_58/0.55)]" />}
+              <div className="pointer-events-none absolute inset-x-3.5 bottom-3 z-30 flex items-center gap-2">
+                {editing ? (
+                  <span className="flex h-8 items-center gap-1.5 rounded-full bg-white/95 px-3.5 text-[11.5px] font-bold whitespace-nowrap shadow-soft">
+                    <QrCode className="size-3.5 text-leaf-600" /> Moving a table never changes its QR — no reprinting
+                  </span>
+                ) : (
+                  <span className="flex h-8 min-w-0 items-center gap-3 overflow-hidden rounded-full bg-white/95 px-3.5 text-[11px] font-semibold text-ink/60 shadow-soft">
+                    {LEGEND.map((l) => (
+                      <span key={l.k} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                        <i className="size-[9px] rounded-[3px]" style={{ background: l.k === "free" ? "#d6d4cc" : l.color }} />
+                        {l.k === "cleaning" ? "Wipe" : l.k === "ready" ? "Ready" : l.short}
+                      </span>
+                    ))}
+                  </span>
+                )}
+                <span className="ml-auto flex h-8 items-center rounded-full bg-white/95 px-3.5 text-[11.5px] font-bold whitespace-nowrap text-muted shadow-soft">
+                  {room?.name} · {scene.length} {scene.length === 1 ? "table" : "tables"} · {seatsHere} seats
+                </span>
+                {editing && (
+                  <span className="pointer-events-auto flex h-8 items-center gap-2 rounded-full bg-white/95 px-1 text-[11.5px] font-extrabold shadow-soft">
+                    <button type="button" aria-label="Show more floor" onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))} disabled={zoom <= 0.5} className="grid size-6 place-items-center rounded-full bg-surface hover:bg-line disabled:opacity-40">
+                      <Minus className="size-3.5" />
+                    </button>
+                    {Math.round(zoom * 100)}%
+                    <button type="button" aria-label="Zoom back in" onClick={() => setZoom((z) => Math.min(1, Math.round((z + 0.15) * 100) / 100))} disabled={zoom >= 1} className="grid size-6 place-items-center rounded-full bg-surface hover:bg-line disabled:opacity-40">
+                      <Plus className="size-3.5" />
+                    </button>
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="no-scrollbar mt-3 flex gap-2.5 overflow-x-auto pt-2 pb-1">
-              {strip.map((n) => {
-                const t = byNo.get(n);
-                return t ? <TableTile key={n} t={t} active={shownNo === n} onClick={() => setPicked(n)} /> : null;
-              })}
-            </div>
-          </div>
-          <SettleCard t={shown} shop={v.shop} now={now} onPay={pay} onCleaned={cleaned} />
-        </section>
+          </section>
+
+          {/* ---------- right panel ---------- */}
+          <section className="rise flex min-h-0 flex-col gap-3 rounded-3xl border border-white bg-white/90 p-3 shadow-soft" style={{ "--i": 3 } as CSSProperties}>
+            {editing ? (
+              editT ? (
+                <TableSettings
+                  t={editT}
+                  live={byNo.get(editT.table)}
+                  rooms={rooms}
+                  dirty={dirty}
+                  onNumber={(to) => renumber(editT.table, to)}
+                  onSeats={(seats) => updateTable(editT.table, { seats })}
+                  onRoom={(r) => updateTable(editT.table, { room: r })}
+                  onTurn={(turn) => updateTable(editT.table, { turn })}
+                  onRemove={() => removeTable(editT.table)}
+                  onDone={() => setEditPick(null)}
+                />
+              ) : (
+                <EditHints room={room?.name ?? ""} tables={scene.length} seats={seatsHere} />
+              )
+            ) : (
+              <FocusPanel t={shown} room={shown?.place ? rooms.find((r) => r.id === shown.place!.room)?.name ?? null : null} shop={v.shop} now={now} onPay={pay} onCleaned={cleaned} />
+            )}
+          </section>
+        </div>
       </main>
 
       <AnimatePresence>
@@ -222,14 +461,112 @@ export function CounterScreen() {
   );
 }
 
-function Kpi({ i, icon, label, value, sub }: { i: number; icon: ReactNode; label: string; value: ReactNode; sub?: string }) {
+function Stat({ i, icon, label, value, green, iconBg = "bg-ink", className = "flex" }: {
+  i: number;
+  icon: ReactNode;
+  label: string;
+  value: ReactNode;
+  green?: boolean;
+  iconBg?: string;
+  className?: string;
+}) {
   return (
-    <div style={{ "--i": i } as CSSProperties} className="group rise lift flex h-[84px] items-center gap-3 rounded-3xl border border-white bg-white/90 py-3.5 pr-5 pl-3.5 whitespace-nowrap shadow-soft 2xl:gap-3.5 2xl:pr-6 2xl:pl-4">
-      <span className="grid size-11 place-items-center rounded-full bg-gradient-to-br from-leaf-500 to-leaf-600 text-white transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-6 2xl:size-[52px]">{icon}</span>
+    <div
+      style={{ "--i": i } as CSSProperties}
+      className={`rise lift group h-[54px] shrink-0 items-center gap-2.5 rounded-full pr-5 pl-[7px] whitespace-nowrap ${className} ${
+        green ? "bg-gradient-to-br from-[#8db446] to-leaf-600 text-white shadow-[0_12px_26px_rgb(106_141_45/0.35)]" : "bg-white shadow-soft"
+      }`}
+    >
+      <span className={`grid size-10 place-items-center rounded-full text-white transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-6 ${green ? "bg-white/20" : iconBg}`}>{icon}</span>
       <div>
-        <small className="block text-[13px] font-semibold text-ink/65">{label}</small>
-        <b className="text-[23px] font-extrabold tracking-tight">{value}</b>
-        {sub && <em className="ml-2 hidden text-[11.5px] font-bold text-leaf-600 not-italic 2xl:inline">{sub}</em>}
+        <small className={`block text-[11.5px] leading-tight font-semibold ${green ? "text-white/80" : "text-muted"}`}>{label}</small>
+        <b className="text-[18px] leading-tight font-extrabold tracking-tight">{value}</b>
+      </div>
+    </div>
+  );
+}
+
+/** Label floating over each table on the live floor. */
+function LiveLabel({ t, seats, selected }: { t: CounterTable; seats: number; selected: boolean }) {
+  const s = STATUS[t.status];
+  const free = t.status === "free";
+  const ask = t.requests.length
+    ? { icon: <HandPlatter className="size-3" />, bg: "#3d7cc0" }
+    : t.status === "bill"
+      ? { icon: "₹", bg: s.color }
+      : t.status === "ready"
+        ? { icon: <Bell className="size-3" />, bg: s.color }
+        : t.status === "cleaning"
+          ? { icon: <Sparkles className="size-3" />, bg: s.color }
+          : null;
+  return (
+    <span
+      className={`relative mb-[-6px] inline-flex h-[30px] items-center gap-1.5 rounded-full bg-white pr-2.5 pl-1 text-[11.5px] font-extrabold whitespace-nowrap shadow-[0_6px_16px_rgb(20_20_20/0.1)] transition hover:-translate-y-0.5 ${
+        selected ? "ring-[2.5px] ring-ink" : ""
+      } ${free ? "text-ink/55" : ""}`}
+    >
+      <span className="grid h-[22px] min-w-[22px] place-items-center rounded-full px-1.5 text-[11px] text-white" style={{ background: free ? "#c9c9c2" : s.color }}>
+        T{t.table}
+      </span>
+      {t.status === "cleaning" ? "Wipe" : t.status === "ready" ? "Ready" : s.short}
+      <small className="flex items-center gap-0.5 text-[11px] font-bold text-muted">
+        <Users className="size-3" strokeWidth={2.6} />
+        {seats}
+      </small>
+      {ask && (
+        <span className="absolute -top-2 -right-2 grid h-5 min-w-5 place-items-center rounded-full border-2 border-white px-1 text-[10px] text-white" style={{ background: ask.bg }}>
+          {ask.icon}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** "Needs you" row above the floor: one chip per thing to do, with its button. */
+function NeedsStrip({ items, byNo, onHandle }: { items: Attention[]; byNo: Map<number, CounterTable>; onHandle: (a: Attention) => void }) {
+  const LOOK: Record<Attention["kind"], { bg: string; go: string; dark?: boolean }> = {
+    bill: { bg: "#f26b3a", go: "Settle", dark: true },
+    ready: { bg: "#14a3a3", go: "Picked up" },
+    request: { bg: "#3d7cc0", go: "Done" },
+    cleaning: { bg: "#7c5ce0", go: "Open" },
+  };
+  const text = (a: Attention) => {
+    if (a.kind === "bill") return `Wants the bill · ${rupees(byNo.get(a.table)?.total ?? 0)}`;
+    if (a.kind === "ready") return "Food ready";
+    if (a.kind === "cleaning") return "Wipe the table";
+    const what = a.title.split(": ")[1] ?? "Needs a waiter";
+    return what.charAt(0).toUpperCase() + what.slice(1);
+  };
+  return (
+    <div className="flex h-10 shrink-0 items-center gap-2">
+      <b className="flex shrink-0 items-center gap-1.5 text-[12.5px] font-extrabold whitespace-nowrap">
+        Needs you
+        <em className={`rounded-full px-1.5 py-px text-[11px] text-white not-italic ${items.length ? "bg-spice" : "bg-leaf-500"}`}>{items.length}</em>
+      </b>
+      <div className="no-scrollbar flex min-w-0 gap-2 overflow-x-auto">
+        {items.length === 0 && (
+          <span className="flex h-10 items-center gap-2 rounded-full bg-leaf-50 px-4 text-[12px] font-bold whitespace-nowrap text-leaf-600">
+            <Check className="size-4" strokeWidth={3} /> All calm — nothing waiting
+          </span>
+        )}
+        {items.map((a, i) => {
+          const L = LOOK[a.kind];
+          return (
+            <span key={a.key} style={{ "--i": i } as CSSProperties} className="flex h-10 shrink-0 animate-[pop-in_.35s_backwards] items-center gap-2 rounded-full bg-surface px-[5px] text-[12px] font-bold whitespace-nowrap">
+              <span className="grid h-[30px] min-w-[30px] place-items-center rounded-full px-1.5 text-[11.5px] font-extrabold text-white" style={{ background: L.bg }}>
+                T{a.table}
+              </span>
+              {text(a)}
+              <button
+                type="button"
+                onClick={() => onHandle(a)}
+                className={`h-[30px] rounded-full px-3 text-[11.5px] font-extrabold transition ${L.dark ? "bg-ink text-white hover:bg-leaf-600" : "bg-white shadow-soft hover:bg-leaf-100"}`}
+              >
+                {L.go}
+              </button>
+            </span>
+          );
+        })}
       </div>
     </div>
   );
@@ -284,94 +621,6 @@ function AttentionPanel({ items, now, sound, onSound, onHandle, onClose }: {
         </div>
       </motion.div>
     </>
-  );
-}
-
-function RecentOrders({ orders, now, onPick }: { orders: CounterOrder[]; now: number; onPick: (table: number) => void }) {
-  return (
-    <div className="lift flex min-h-0 flex-1 flex-col rounded-3xl border border-white bg-white/90 px-5 py-[18px] shadow-soft">
-      <div className="flex items-center">
-        <h2 className="text-[17px] font-extrabold">Recent orders</h2>
-        <span className="ml-auto text-[12.5px] font-bold text-muted">Today</span>
-      </div>
-      <div className="no-scrollbar mt-1 min-h-0 flex-1 overflow-y-auto">
-        {orders.length === 0 && <p className="py-8 text-center text-[13px] font-semibold text-muted">No orders yet today.</p>}
-        {orders.map((o, i) => (
-          <button key={o.roundId} type="button" onClick={() => onPick(o.table)} style={{ "--i": i } as CSSProperties} className="group rise mt-2.5 flex w-full items-center gap-3.5 rounded-2xl bg-surface px-3 py-2 text-left hover:bg-leaf-50 hover:shadow-soft">
-            <span className="relative h-[42px] w-[52px] shrink-0 overflow-hidden rounded-xl">
-              <Image src={o.image} alt="" fill sizes="52px" className="object-cover transition-transform duration-500 group-hover:scale-110" />
-            </span>
-            <span className="min-w-0">
-              <b className="block truncate text-[13.5px] font-extrabold">
-                {o.name} × {o.qty}
-                {o.more > 0 && <span className="font-semibold text-muted"> +{o.more} more</span>}
-              </b>
-              <small className="text-[11.5px] font-semibold text-muted">
-                Table {o.table} · {ago(now - o.placedAt)}{now - o.placedAt >= 60_000 ? " ago" : ""}
-              </small>
-            </span>
-            <span className={`ml-auto shrink-0 rounded-full px-3.5 py-1.5 text-[12px] font-extrabold ${ORDER_PILL[o.status].cls}`}>{ORDER_PILL[o.status].label}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function TableOverview({ counts }: { counts: { busy: number; free: number; cleaning: number } }) {
-  const total = Math.max(1, counts.busy + counts.free + counts.cleaning);
-  const C = 2 * Math.PI * 48;
-  const busy = (counts.busy / total) * C;
-  const cleaning = (counts.cleaning / total) * C;
-  return (
-    <div className="lift rounded-3xl border border-white bg-white/90 px-5 py-[18px] shadow-soft">
-      <h2 className="text-[17px] font-extrabold">Table overview</h2>
-      <div className="mt-2.5 flex items-center gap-4 2xl:gap-6">
-        <svg viewBox="0 0 120 120" aria-hidden="true" className="size-[100px] shrink-0 2xl:size-[120px]">
-          <circle cx="60" cy="60" r="48" fill="none" stroke="#e6f1d8" strokeWidth="16" />
-          <circle cx="60" cy="60" r="48" fill="none" stroke="#7fa53a" strokeWidth="16" transform="rotate(-90 60 60)" style={{ strokeDasharray: `${busy} ${C}`, transition: "stroke-dasharray .9s cubic-bezier(.22,1,.36,1)" }} />
-          <circle cx="60" cy="60" r="48" fill="none" stroke="#7c5ce0" strokeWidth="16" transform="rotate(-90 60 60)" style={{ strokeDasharray: `${cleaning} ${C}`, strokeDashoffset: -busy, transition: "stroke-dasharray .9s cubic-bezier(.22,1,.36,1), stroke-dashoffset .9s cubic-bezier(.22,1,.36,1)" }} />
-          <text x="60" y="61" textAnchor="middle" fontWeight="800" fontSize="22" fill="#141414">{Math.round((counts.busy / total) * 100)}%</text>
-          <text x="60" y="79" textAnchor="middle" fontWeight="600" fontSize="11" fill="#8b8b8b">busy</text>
-        </svg>
-        <ul className="grid flex-1 gap-2.5 text-[13px] font-semibold">
-          {[["Busy", counts.busy, "#7fa53a"], ["Free", counts.free, "#d3e8bb"], ["Cleaning", counts.cleaning, "#7c5ce0"]].map(([label, n, c]) => (
-            <li key={label} className="flex items-center gap-2">
-              <i className="size-2.5 rounded-full" style={{ background: c as string }} />
-              {label}
-              <b className="ml-auto font-extrabold">{n}</b>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </div>
-  );
-}
-
-function TableTile({ t, active, onClick }: { t: CounterTable; active: boolean; onClick: () => void }) {
-  const f = floorTable(t.table);
-  const s = STATUS[t.status];
-  const badge = t.requests.length ? "Calling" : t.status === "bill" ? "Bill" : t.status === "ready" ? "Ready" : null;
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`group lift relative w-[104px] shrink-0 rounded-2xl border-2 p-1.5 pb-2 text-center ${active ? "border-ink bg-white shadow-lift" : "border-transparent bg-surface hover:bg-white"}`}
-    >
-      {badge && <em className="absolute -top-2.5 right-2.5 z-10 rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white not-italic" style={{ background: t.requests.length ? "#3d7cc0" : s.color }}>{badge}</em>}
-      <span className="relative block h-[70px] overflow-hidden rounded-xl bg-leaf-50">
-        {f ? (
-          <Image src={f.photo} alt="" fill sizes="104px" className={`object-cover transition duration-500 group-hover:scale-110 ${t.status === "free" ? "opacity-60 grayscale group-hover:opacity-90 group-hover:grayscale-0" : ""}`} />
-        ) : (
-          <span className="grid h-full place-items-center text-[22px] font-extrabold text-leaf-600">T{t.table}</span>
-        )}
-      </span>
-      <b className="mt-1.5 block text-[12.5px] font-extrabold">Table {t.table}</b>
-      <small className="flex items-center justify-center gap-1 text-[11px] font-semibold text-muted">
-        <i className="size-1.5 rounded-full" style={{ background: s.color }} />
-        {t.status === "bill" ? rupees(t.total) : s.short}
-      </small>
-    </button>
   );
 }
 

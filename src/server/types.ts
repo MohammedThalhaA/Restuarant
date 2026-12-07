@@ -5,6 +5,7 @@
 import type { PayMethod } from "@/lib/api-types";
 import type { ShopReceiptSettings } from "@/lib/restaurant";
 import type { Board, GameKind } from "@/lib/games-rules";
+import type { FloorRoom, Turn } from "@/lib/layout";
 import type { Category, MenuItem } from "@/lib/menu";
 
 export interface StoredItem {
@@ -48,6 +49,8 @@ export interface StoredTable {
   payment: { method: PayMethod; amount: number; mode: "test" } | null;
   rating: { stars: number; comment: string } | null;
   requests: StoredRequest[];
+  /** a guest pass (QR scan) points at this session, so it's saved even before anything is ordered */
+  passIssued?: boolean;
 }
 
 /** A finished session: paid and moved off the table. */
@@ -62,6 +65,11 @@ export interface TableConfig {
   printedAt: number | null;
   /** QR scans today */
   scans: { day: string; count: number };
+  /** where it stands on the counter's floor plan (null = not placed yet, placed automatically) */
+  room: string;
+  x: number | null;
+  z: number | null;
+  turn: Turn;
 }
 
 export type StoredDish = MenuItem & { deleted?: boolean };
@@ -108,7 +116,7 @@ export interface State {
   soldOut: string[];
   tableConfig: TableConfig[];
   /** address printed in every QR; null = whatever address the counter is opened on */
-  settings: { baseUrl: string | null; receipt: Partial<ShopReceiptSettings> | null };
+  settings: { baseUrl: string | null; receipt: Partial<ShopReceiptSettings> | null; rooms: FloorRoom[] | null };
   /** the live menu (edited on the counter's Menu page) */
   menu: StoredCategory[];
   /** table → last time a guest phone had its menu open */

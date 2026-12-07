@@ -11,7 +11,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { connection } from "next/server";
 import pg from "pg";
-import { FLOOR_TABLES } from "@/lib/floor";
 import { SEED_MENU } from "@/lib/menu";
 import { stationOf } from "@/lib/stations";
 import { dayKey, startOfDay } from "./clock";
@@ -84,7 +83,8 @@ function ready() {
         const s: State = {
           ...emptyState(),
           menu: structuredClone(SEED_MENU).map((cat) => ({ ...cat, station: cat.station ?? stationOf(cat.id) })),
-          tableConfig: FLOOR_TABLES.map((f) => ({ table: f.table, seats: f.seats, code: newCode(), codeAt: now, printedAt: null, scans: { day: "", count: 0 } })),
+          // five starter tables (1–4 seat 8, 5 seats 4); they get floor spots automatically
+          tableConfig: [8, 8, 8, 8, 4].map((seats, i) => ({ table: i + 1, seats, code: newCode(), codeAt: now, printedAt: null, scans: { day: "", count: 0 }, room: "main", x: null, z: null, turn: 0 as const })),
         };
         await write(c, diff(rowsOf(emptyState(), now), rowsOf(s, now)));
       }
@@ -145,7 +145,7 @@ const emptyState = (): State => ({
   history: [],
   soldOut: [],
   tableConfig: [],
-  settings: { baseUrl: null, receipt: null },
+  settings: { baseUrl: null, receipt: null, rooms: null },
   menu: [],
   seen: {},
   games: null,
@@ -241,6 +241,7 @@ function toState(results: pg.QueryResult[], scope: Scope, now: number): State {
   for (const r of rows.settings) {
     if (r.key === "base_url") s.settings.baseUrl = r.value ?? null;
     if (r.key === "receipt" && r.value && typeof r.value === "object") s.settings.receipt = r.value;
+    if (r.key === "rooms" && Array.isArray(r.value) && r.value.length) s.settings.rooms = r.value;
   }
 
   s.tableConfig = rows.tables.map((r) => ({
@@ -250,6 +251,10 @@ function toState(results: pg.QueryResult[], scope: Scope, now: number): State {
     codeAt: ms(r.code_at)!,
     printedAt: ms(r.printed_at),
     scans: { day: r.scans_day, count: r.scans_count },
+    room: r.room,
+    x: r.pos_x ?? null,
+    z: r.pos_z ?? null,
+    turn: r.turn === 90 ? 90 : 0,
   }));
 
   const cats = new Map<string, StoredCategory>();
@@ -357,6 +362,7 @@ function rowsOf(s: State, now: number): TableRows[] {
 
   const settings = new Map<string, Row>([["base_url", { key: "base_url", value: JSON.stringify(s.settings.baseUrl) }]]);
   if (s.settings.receipt) settings.set("receipt", { key: "receipt", value: JSON.stringify(s.settings.receipt) });
+  if (s.settings.rooms) settings.set("rooms", { key: "rooms", value: JSON.stringify(s.settings.rooms) });
   const tables = map(s.tableConfig, (c) => String(c.table), (c) => ({
     table_no: c.table,
     seats: c.seats,
@@ -365,6 +371,10 @@ function rowsOf(s: State, now: number): TableRows[] {
     printed_at: date(c.printedAt),
     scans_day: c.scans.day,
     scans_count: c.scans.count,
+    room: c.room,
+    pos_x: c.x,
+    pos_z: c.z,
+    turn: c.turn,
   }));
 
   const soldOut = new Set(s.soldOut);
@@ -432,8 +442,8 @@ function rowsOf(s: State, now: number): TableRows[] {
   };
   for (const h of s.history) addSession(h, h.table, h.closedAt ?? now, h.cleanedAt ?? null);
   for (const [n, t] of Object.entries(s.tables)) {
-    // an untouched table (nothing ordered or asked) isn't worth a row
-    if (!t.rounds.length && !t.requests.length && !t.paidAt && !t.billRequestedAt) continue;
+    // an untouched table (nothing ordered or asked, no guest pass) isn't worth a row
+    if (!t.rounds.length && !t.requests.length && !t.paidAt && !t.billRequestedAt && !t.passIssued) continue;
     addSession(t, Number(n), null, null);
   }
 

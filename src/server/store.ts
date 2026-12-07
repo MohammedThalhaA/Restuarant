@@ -9,6 +9,7 @@
 import { randomUUID } from "node:crypto";
 import type { ItemStatus } from "@/lib/order";
 import type { CounterOrder, CounterTable, CounterView, FloorStatus, KitchenTicket, KitchenView, LiveRound, PayMethod, TableView } from "@/lib/api-types";
+import { DEFAULT_ROOMS, autoPlace, type FloorRoom } from "@/lib/layout";
 import { resolveReceiptSettings, type ShopReceiptSettings } from "@/lib/restaurant";
 import { startOfDay, startOfHour } from "./clock";
 import { newCode, state } from "./db";
@@ -27,10 +28,20 @@ const EXPECTED_SERVE_MS = 1 * MIN;
 const SERVE_DELAY_MS = 10_000;
 
 export function newTableConfig(table: number, seats: number): TableConfig {
-  return { table, seats, code: newCode(), codeAt: Date.now(), printedAt: null, scans: { day: "", count: 0 } };
+  return { table, seats, code: newCode(), codeAt: Date.now(), printedAt: null, scans: { day: "", count: 0 }, room: DEFAULT_ROOMS[0].id, x: null, z: null, turn: 0 };
 }
 
 export const tableConfigs = () => [...state().tableConfig].sort((a, b) => a.table - b.table);
+
+/** The rooms of the floor plan (a new restaurant has one: "Main dining"). */
+export const floorRooms = (): FloorRoom[] => state().settings.rooms ?? DEFAULT_ROOMS;
+
+/** Every table with its spot on the floor plan; tables that were never placed get a free spot. */
+export function placedTables() {
+  const rooms = floorRooms();
+  const ids = new Set(rooms.map((r) => r.id));
+  return autoPlace(tableConfigs().map((c) => ({ ...c, room: ids.has(c.room) ? c.room : rooms[0].id })));
+}
 
 /** Changes are written to the database when the request finishes (see withStore in db.ts). */
 export function save() {}
@@ -287,7 +298,7 @@ function roundStatus(r: StoredRound): CounterOrder["status"] {
   return "new";
 }
 
-function counterTable(table: number, t: StoredTable | undefined, now: number): CounterTable {
+function counterTable(table: number, t: StoredTable | undefined, now: number, place: CounterTable["place"], seats: number | null): CounterTable {
   const lines = new Map<string, { name: string; qty: number; price: number }>();
   let subtotal = 0;
   let items = 0;
@@ -339,6 +350,19 @@ function counterTable(table: number, t: StoredTable | undefined, now: number): C
     payment: t?.payment ?? null,
     requests: (t?.requests ?? []).filter((r) => !r.doneAt && !t?.paidAt).map(({ kind, at }) => ({ kind, at })),
     readyRounds,
+    seats,
+    place,
+    dishes: rounds.flatMap((r, i) => r.items.flatMap((it) => {
+      const m = findDish(it.menuId);
+      return m ? [{ id: it.id, name: m.name, image: m.image, qty: it.qty, price: it.price, round: i + 1, status: it.doneAt && !r.pickedAt ? "ready" as const : roundStatus(r) }] : [];
+    })),
+    notes: rounds.flatMap((r) => (r.note?.trim() ? [r.note.trim()] : [])),
+    timeline: {
+      ordered: rounds[0]?.placedAt ?? null,
+      cooking: rounds.map((r) => r.acceptedAt ?? null).find((x) => x) ?? null,
+      ready: rounds.length && rounds.every((r) => r.readyAt) ? Math.max(...rounds.map((r) => r.readyAt!)) : null,
+      served: rounds.length && rounds.every((r) => r.pickedAt) ? Math.max(...rounds.map((r) => r.pickedAt!)) : null,
+    },
   };
 }
 
@@ -347,7 +371,11 @@ export function viewCounter(now = Date.now()): CounterView {
   const numbers = new Set<number>(s.tableConfig.map((c) => c.table));
   for (const [n, t] of Object.entries(s.tables)) if (t.rounds.length) numbers.add(Number(n));
   for (const n of Object.keys(s.seen)) numbers.add(Number(n));
-  const tables = [...numbers].sort((a, b) => a - b).map((n) => counterTable(n, s.tables[n], now));
+  const placed = new Map(placedTables().map((c) => [c.table, c]));
+  const tables = [...numbers].sort((a, b) => a - b).map((n) => {
+    const c = placed.get(n);
+    return counterTable(n, s.tables[n], now, c ? { room: c.room, x: c.x, z: c.z, turn: c.turn } : null, c?.seats ?? null);
+  });
 
   const today = startOfToday();
   const sessions = [...Object.entries(s.tables).map(([n, t]) => ({ ...t, table: Number(n) })), ...s.history];
@@ -377,11 +405,13 @@ export function viewCounter(now = Date.now()): CounterView {
     });
 
   const open = Object.values(s.tables).filter((t) => !t.paidAt).flatMap((t) => t.rounds.filter((r) => !r.pickedAt));
+  const cookTimes = roundsToday.flatMap(({ r }) => (r.acceptedAt && r.readyAt ? [r.readyAt - r.acceptedAt] : []));
   const last = paidToday.sort((a, b) => b.paidAt! - a.paidAt!)[0];
 
   return {
     now,
     shop: resolveReceiptSettings(s.settings.receipt),
+    rooms: floorRooms(),
     tables,
     recent,
     kitchen: {
@@ -395,6 +425,7 @@ export function viewCounter(now = Date.now()): CounterView {
       orders: roundsToday.length,
       tablesServed: paidToday.length,
       avgBill: paidToday.length ? Math.round(sales / paidToday.length) : null,
+      avgCookMs: cookTimes.length ? cookTimes.reduce((a, b) => a + b, 0) / cookTimes.length : null,
       hourly,
     },
   };
