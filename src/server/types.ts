@@ -56,6 +56,15 @@ export interface StoredTable {
 /** A finished session: paid and moved off the table. */
 export type HistoryEntry = StoredTable & { table: number; cleanedAt?: number; closedAt?: number };
 
+/** A takeaway order billed at the counter: paid first, one round, closed when handed over. */
+export type StoredTakeaway = StoredTable & {
+  /** "Token #N" — starts at 1 each day */
+  token: number;
+  phone: string | null;
+  /** handed over to the customer */
+  closedAt: number | null;
+};
+
 /** A table the restaurant has, with the secret code printed in its QR. */
 export interface TableConfig {
   table: number;
@@ -113,6 +122,8 @@ export interface State {
   tables: Record<string, StoredTable>;
   /** closed sessions — only today's are loaded, and only when the screen needs them */
   history: HistoryEntry[];
+  /** today's takeaway orders (and any older ones not handed over yet) */
+  takeaway: StoredTakeaway[];
   soldOut: string[];
   tableConfig: TableConfig[];
   /** address printed in every QR; null = whatever address the counter is opened on */

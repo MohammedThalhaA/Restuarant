@@ -42,6 +42,8 @@ export function buildThermalBillData(input: {
   paidAt: number | null;
   payment: { method: PayMethod; amount: number } | null;
   now?: number;
+  /** takeaway token number — a takeaway bill has no table */
+  takeaway?: number;
 }): ThermalBillData {
   const ts = input.paidAt ?? input.now ?? Date.now();
   const d = new Date(ts);
@@ -49,8 +51,9 @@ export function buildThermalBillData(input: {
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const code = (input.sessionId || `${input.table}000`).replace(/[^a-zA-Z0-9]/g, "").slice(0, 4).toUpperCase().padStart(4, "0");
   const prefix = (input.shop.billPrefix || "ABC").toUpperCase();
-  const tableNo = `T-${String(input.table).padStart(2, "0")}`;
-  const tokenNo = code.slice(0, 3);
+  const takeaway = input.takeaway !== undefined;
+  const tableNo = takeaway ? "—" : `T-${String(input.table).padStart(2, "0")}`;
+  const tokenNo = takeaway ? `#${input.takeaway}` : code.slice(0, 3);
 
   const dateStr = d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
   const timeStr = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -64,7 +67,7 @@ export function buildThermalBillData(input: {
     billNo: `${prefix}/${yy}-${mm}/${code}`,
     dateStr,
     timeStr,
-    orderType: "Dine In",
+    orderType: takeaway ? "Takeaway" : "Dine In",
     tableNo,
     tokenNo,
     lines: input.lines.map((l) => ({
@@ -77,10 +80,10 @@ export function buildThermalBillData(input: {
     cgst,
     sgst,
     grandTotal,
-    customerName: input.customerName || "Dine In Guest",
+    customerName: input.customerName || (takeaway ? "Takeaway Guest" : "Dine In Guest"),
     paid: Boolean(input.paidAt && input.payment),
     paymentMode: input.payment ? input.payment.method.toUpperCase() : "PENDING",
-    fileName: `bill-${tableNo}-${code}.png`,
+    fileName: takeaway ? `bill-takeaway-${input.takeaway}-${code}.png` : `bill-${tableNo}-${code}.png`,
   };
 }
 

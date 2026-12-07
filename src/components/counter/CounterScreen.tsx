@@ -119,7 +119,7 @@ export function CounterScreen() {
   };
   const handle = (a: Attention) => {
     if (a.kind === "request") return post({ action: "request-done", table: a.table, at: a.ref }, `Done — Table ${a.table}`);
-    if (a.kind === "ready") return post({ action: "picked", roundId: a.ref }, `Table ${a.table} food is on its way`);
+    if (a.kind === "ready") return post({ action: "picked", roundId: a.ref }, a.token ? `Takeaway #${a.token} handed over` : `Table ${a.table} food is on its way`);
     pick(a.table);
     setBellOpen(false);
   };
@@ -532,7 +532,7 @@ function NeedsStrip({ items, byNo, onHandle }: { items: Attention[]; byNo: Map<n
   };
   const text = (a: Attention) => {
     if (a.kind === "bill") return `Wants the bill · ${rupees(byNo.get(a.table)?.total ?? 0)}`;
-    if (a.kind === "ready") return "Food ready";
+    if (a.kind === "ready") return a.token ? "Takeaway ready" : "Food ready";
     if (a.kind === "cleaning") return "Wipe the table";
     const what = a.title.split(": ")[1] ?? "Needs a waiter";
     return what.charAt(0).toUpperCase() + what.slice(1);
@@ -554,7 +554,7 @@ function NeedsStrip({ items, byNo, onHandle }: { items: Attention[]; byNo: Map<n
           return (
             <span key={a.key} style={{ "--i": i } as CSSProperties} className="flex h-10 shrink-0 animate-[pop-in_.35s_backwards] items-center gap-2 rounded-full bg-surface px-[5px] text-[12px] font-bold whitespace-nowrap">
               <span className="grid h-[30px] min-w-[30px] place-items-center rounded-full px-1.5 text-[11.5px] font-extrabold text-white" style={{ background: L.bg }}>
-                T{a.table}
+                {a.token ? `#${a.token}` : `T${a.table}`}
               </span>
               {text(a)}
               <button
@@ -562,7 +562,7 @@ function NeedsStrip({ items, byNo, onHandle }: { items: Attention[]; byNo: Map<n
                 onClick={() => onHandle(a)}
                 className={`h-[30px] rounded-full px-3 text-[11.5px] font-extrabold transition ${L.dark ? "bg-ink text-white hover:bg-leaf-600" : "bg-white shadow-soft hover:bg-leaf-100"}`}
               >
-                {L.go}
+                {a.token ? "Handed over" : L.go}
               </button>
             </span>
           );
@@ -614,7 +614,7 @@ function AttentionPanel({ items, now, sound, onSound, onHandle, onClose }: {
                 <small className="text-[11.5px] font-semibold text-muted">{a.kind === "request" ? `${ago(now - a.at)} ago` : a.detail}</small>
               </div>
               <button type="button" onClick={() => onHandle(a)} className="ml-auto shrink-0 rounded-full bg-ink px-3 py-1.5 text-[12px] font-extrabold text-white hover:bg-leaf-600">
-                {ACTION[a.kind].label}
+                {a.token ? "Handed over" : ACTION[a.kind].label}
               </button>
             </div>
           ))}

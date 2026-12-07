@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "motion/react";
-import { Check, Flame, Printer, RotateCcw, StickyNote } from "lucide-react";
+import { Check, Flame, Printer, RotateCcw, ShoppingBag, StickyNote } from "lucide-react";
 import type { KitchenTicket } from "@/lib/api-types";
 import type { StationId } from "@/lib/stations";
 import { mmss } from "@/lib/use-live";
@@ -64,10 +64,15 @@ export function Ticket({
       {/* head */}
       <div className="flex items-center gap-2.5">
         <div className={`grid size-[46px] shrink-0 place-items-center rounded-2xl text-[17px] font-extrabold text-white ${t.status === "ready" ? "bg-leaf-500" : "bg-ink"}`}>
-          T{t.table}
+          {t.takeaway !== null ? `#${t.takeaway}` : `T${t.table}`}
         </div>
         <div className="min-w-0 flex-1">
           <p className="truncate text-[14.5px] font-extrabold">
+            {t.takeaway !== null && (
+              <span className="mr-1.5 inline-flex items-center gap-1 rounded-full bg-peach px-2 py-0.5 align-[1px] text-[10.5px] font-extrabold">
+                <ShoppingBag className="size-3" /> Takeaway
+              </span>
+            )}
             Order #{t.code}
             {t.round > 1 && <span className="font-semibold text-muted"> · round {t.round}</span>}
             {fresh && <span className="ml-1.5 animate-pulse rounded-full bg-leaf-500 px-1.5 py-0.5 align-[2px] text-[10px] text-white">NEW</span>}
@@ -160,14 +165,23 @@ export function Ticket({
         )}
         {t.status === "ready" && (
           <>
-            <span className="flex items-center gap-2 rounded-full bg-white py-1.5 pr-3 pl-1.5 text-[12px] font-bold text-leaf-600">
-              <span className="grid size-6 place-items-center rounded-full bg-peach text-[10px] font-extrabold text-ink">
-                {waiterName.split(" ").map((w) => w[0]).join("").slice(0, 2)}
+            {t.takeaway !== null ? (
+              <span className="flex items-center gap-2 rounded-full bg-white py-1.5 pr-3 pl-1.5 text-[12px] font-bold text-leaf-600">
+                <span className="grid size-6 place-items-center rounded-full bg-peach text-ink">
+                  <ShoppingBag className="size-3.5" />
+                </span>
+                Counter notified
               </span>
-              {waiterName.split(" ")[0]} notified
-            </span>
+            ) : (
+              <span className="flex items-center gap-2 rounded-full bg-white py-1.5 pr-3 pl-1.5 text-[12px] font-bold text-leaf-600">
+                <span className="grid size-6 place-items-center rounded-full bg-peach text-[10px] font-extrabold text-ink">
+                  {waiterName.split(" ").map((w) => w[0]).join("").slice(0, 2)}
+                </span>
+                {waiterName.split(" ")[0]} notified
+              </span>
+            )}
             <button type="button" disabled={busy} onClick={() => act("picked", t.id)} className="h-[46px] flex-1 rounded-full border-[1.5px] border-ink/12 bg-white text-[14px] font-bold hover:border-ink hover:bg-ink hover:text-white disabled:opacity-60">
-              Picked up
+              {t.takeaway !== null ? "Handed over" : "Picked up"}
             </button>
             <button type="button" disabled={busy} onClick={() => act("back-to-cooking", t.id)} title="Send back to cooking" aria-label="Send back to cooking" className="group grid size-[46px] place-items-center rounded-full bg-white hover:bg-surface">
               <RotateCcw className="size-[17px] transition-transform duration-500 group-hover:-rotate-180" />
@@ -192,8 +206,9 @@ function printTicket(t: KitchenTicket) {
   const w = window.open("", "_blank", "width=380,height=600");
   if (!w) return;
   const rows = t.items.map((i) => `<tr><td style="font-size:20px;font-weight:800;padding:4px 10px 4px 0">${i.qty}×</td><td style="font-size:18px">${i.name}</td></tr>`).join("");
-  w.document.write(`<!doctype html><title>Table ${t.table}</title><body style="font-family:system-ui;padding:16px">
-    <h1 style="margin:0;font-size:34px">Table ${t.table}</h1>
+  const head = t.takeaway !== null ? `Takeaway #${t.takeaway}` : `Table ${t.table}`;
+  w.document.write(`<!doctype html><title>${head}</title><body style="font-family:system-ui;padding:16px">
+    <h1 style="margin:0;font-size:34px">${head}</h1>
     <p style="margin:4px 0 12px;color:#555">Order #${t.code}${t.round > 1 ? ` · round ${t.round}` : ""} · ${timeFmt.format(t.placedAt)}</p>
     ${t.note ? `<p style="font-weight:700;border:2px solid #000;padding:8px">${t.note.replace(/</g, "&lt;")}</p>` : ""}
     <table>${rows}</table><script>print();setTimeout(()=>close(),300)</script></body>`);

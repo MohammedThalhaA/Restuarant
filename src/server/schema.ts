@@ -6,12 +6,12 @@
 //   restaurant_tables ─ each table, its seats, the secret code printed in its QR and its spot on the floor plan
 //   menu_categories ─< menu_items       (soft-deleted: old bills still need the names)
 //   menu_photos ─ dish photos uploaded on the counter
-//   table_sessions ─< order_rounds ─< order_items >─ menu_items
+//   table_sessions ─< order_rounds ─< order_items >─ menu_items   (a table's visit, or a takeaway order)
 //   table_sessions ─< table_requests   (water, waiter, plates …)
 //   guest_seen ─ last time a guest phone had a table's menu open
 //   game_players, game_rooms, game_wins ─ the table games
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const SCHEMA_SQL = /* sql */ `
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -149,4 +149,18 @@ ALTER TABLE restaurant_tables ADD COLUMN IF NOT EXISTS room  text NOT NULL DEFAU
 ALTER TABLE restaurant_tables ADD COLUMN IF NOT EXISTS pos_x double precision CHECK (pos_x BETWEEN -500 AND 500);
 ALTER TABLE restaurant_tables ADD COLUMN IF NOT EXISTS pos_z double precision CHECK (pos_z BETWEEN -500 AND 500);
 ALTER TABLE restaurant_tables ADD COLUMN IF NOT EXISTS turn  smallint NOT NULL DEFAULT 0 CHECK (turn IN (0, 90));
+
+-- v3: takeaway orders billed at the counter. They use the same session → rounds → items rows as a
+-- table's visit, with kind = 'takeaway', no table number and a token number that starts at 1 each day.
+ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'table' CHECK (kind IN ('table', 'takeaway'));
+ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS token integer CHECK (token BETWEEN 1 AND 9999);
+ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS customer_phone text CHECK (customer_phone ~ '^[0-9+ ]{6,16}$');
+ALTER TABLE table_sessions ALTER COLUMN table_no DROP NOT NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'table_sessions_kind_shape' AND conrelid = 'table_sessions'::regclass) THEN
+    ALTER TABLE table_sessions ADD CONSTRAINT table_sessions_kind_shape
+      CHECK ((kind = 'table') = (table_no IS NOT NULL) AND (kind = 'takeaway') = (token IS NOT NULL));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS table_sessions_takeaway ON table_sessions (opened_at) WHERE kind = 'takeaway';
 `;

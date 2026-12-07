@@ -15,7 +15,7 @@ import { SEED_MENU } from "@/lib/menu";
 import { stationOf } from "@/lib/stations";
 import { dayKey, startOfDay } from "./clock";
 import { SCHEMA_SQL, SCHEMA_VERSION } from "./schema";
-import type { GamesState, HistoryEntry, Player, Room, State, StoredCategory, StoredTable, TableConfig } from "./types";
+import type { GamesState, HistoryEntry, Player, Room, State, StoredCategory, StoredTable, StoredTakeaway, TableConfig } from "./types";
 
 /* ------------------------------------------------------------------ */
 /* Connection                                                          */
@@ -143,6 +143,7 @@ export function state(): State {
 const emptyState = (): State => ({
   tables: {},
   history: [],
+  takeaway: [],
   soldOut: [],
   tableConfig: [],
   settings: { baseUrl: null, receipt: null, rooms: null },
@@ -209,7 +210,9 @@ const LOAD_NAMES = ["settings", "tables", "categories", "items", "sessions", "ro
 function loadSql(scope: Scope, now: number) {
   // only whole numbers and a fixed-format date are put into this text — no user input
   const since = new Date(startOfDay(now)).toISOString();
-  const sessions = scope.history ? `closed_at IS NULL OR closed_at >= '${since}'::timestamptz` : `closed_at IS NULL`;
+  // today's takeaway orders are always loaded: the next token number depends on them
+  const takeaway = `kind = 'takeaway' AND opened_at >= '${since}'::timestamptz`;
+  const sessions = scope.history ? `closed_at IS NULL OR closed_at >= '${since}'::timestamptz OR (${takeaway})` : `closed_at IS NULL OR (${takeaway})`;
   const ids = `SELECT id FROM table_sessions WHERE ${sessions}`;
   return [
     `SELECT key, value FROM app_settings`,
@@ -280,10 +283,12 @@ function toState(results: pg.QueryResult[], scope: Scope, now: number): State {
   }
   s.menu = [...cats.values()];
 
-  const sessions = new Map<string, StoredTable & { table: number; closedAt: number | null; cleanedAt: number | null }>();
+  const sessions = new Map<string, StoredTable & { table: number; closedAt: number | null; cleanedAt: number | null; token: number | null; phone: string | null }>();
   for (const r of rows.sessions) {
     sessions.set(r.id, {
       table: r.table_no,
+      token: r.kind === "takeaway" ? r.token : null,
+      phone: r.customer_phone ?? null,
       sessionId: r.id,
       openedAt: ms(r.opened_at)!,
       rounds: [],
@@ -317,8 +322,9 @@ function toState(results: pg.QueryResult[], scope: Scope, now: number): State {
   for (const r of rows.requests) sessions.get(r.session_id)?.requests.push({ id: r.id, kind: r.kind, at: ms(r.at)!, doneAt: ms(r.done_at) });
 
   for (const x of sessions.values()) {
-    const { table, closedAt, cleanedAt, ...t } = x;
-    if (closedAt === null) s.tables[table] = t;
+    const { table, closedAt, cleanedAt, token, phone, ...t } = x;
+    if (token !== null) s.takeaway.push({ ...t, token, phone, closedAt } satisfies StoredTakeaway);
+    else if (closedAt === null) s.tables[table] = t;
     else s.history.push({ ...t, table, closedAt, ...(cleanedAt ? { cleanedAt } : {}) } as HistoryEntry);
   }
 
@@ -407,10 +413,13 @@ function rowsOf(s: State, now: number): TableRows[] {
   const rounds = new Map<string, Row>();
   const orderItems = new Map<string, Row>();
   const requests = new Map<string, Row>();
-  const addSession = (t: StoredTable, table: number, closedAt: number | null, cleanedAt: number | null) => {
+  const addSession = (t: StoredTable, table: number | null, closedAt: number | null, cleanedAt: number | null, takeaway?: StoredTakeaway) => {
     sessions.set(t.sessionId, {
       id: t.sessionId,
       table_no: table,
+      kind: takeaway ? "takeaway" : "table",
+      token: takeaway?.token ?? null,
+      customer_phone: takeaway?.phone ?? null,
       opened_at: date(t.openedAt),
       bill_requested_at: date(t.billRequestedAt),
       paid_at: date(t.paidAt),
@@ -441,6 +450,7 @@ function rowsOf(s: State, now: number): TableRows[] {
     for (const q of t.requests) requests.set(q.id, { id: q.id, session_id: t.sessionId, kind: q.kind, at: date(q.at), done_at: date(q.doneAt) });
   };
   for (const h of s.history) addSession(h, h.table, h.closedAt ?? now, h.cleanedAt ?? null);
+  for (const o of s.takeaway) addSession(o, null, o.closedAt, null, o);
   for (const [n, t] of Object.entries(s.tables)) {
     // an untouched table (nothing ordered or asked, no guest pass) isn't worth a row
     if (!t.rounds.length && !t.requests.length && !t.paidAt && !t.billRequestedAt && !t.passIssued) continue;

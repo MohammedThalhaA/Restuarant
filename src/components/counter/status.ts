@@ -46,6 +46,8 @@ export interface Attention {
   detail: string;
   /** request time (for request-done) or round id (for picked) */
   ref?: number | string;
+  /** takeaway token (table is 0) */
+  token?: number;
 }
 
 export function attentionOf(v: CounterView | null, now: number): Attention[] {
@@ -66,6 +68,10 @@ export function attentionOf(v: CounterView | null, now: number): Attention[] {
     if (t.status === "cleaning" && t.paidAt) {
       out.push({ key: `clean-${t.table}-${t.paidAt}`, table: t.table, at: t.paidAt, kind: "cleaning", title: `Table ${t.table} needs cleaning`, detail: `Paid ${ago(now - t.paidAt)} ago` });
     }
+  }
+  for (const o of v.takeaway ?? []) {
+    if (o.status !== "ready") continue;
+    out.push({ key: `ready-${o.roundId}`, table: 0, token: o.token, at: o.readyAt ?? o.placedAt, kind: "ready", title: `Takeaway #${o.token} is ready`, detail: o.name ? `For ${o.name} · hand it over` : "Hand it to the customer", ref: o.roundId });
   }
   return out.sort((a, b) => a.at - b.at);
 }

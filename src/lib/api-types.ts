@@ -90,7 +90,10 @@ export interface LobbyView {
 export interface KitchenTicket {
   /** the order round id */
   id: string;
+  /** 0 for a takeaway order */
   table: number;
+  /** takeaway token number (null for a table's order) */
+  takeaway: number | null;
   code: string;
   /** 1 = first order for the table, 2 = second round, … */
   round: number;
@@ -186,4 +189,42 @@ export interface CounterView {
   };
   /** orders in the kitchen right now */
   kitchen: { new: number; cooking: number; ready: number };
+  /** today's takeaway orders not handed over yet, oldest first */
+  takeaway: TakeawayOrder[];
+}
+
+/** A takeaway order billed at the counter (paid first — TEST MODE — then cooked). */
+export interface TakeawayOrder {
+  /** session id */
+  id: string;
+  token: number;
+  roundId: string;
+  name: string | null;
+  phone: string | null;
+  note: string | null;
+  placedAt: number;
+  status: CounterOrder["status"];
+  acceptedAt: number | null;
+  readyAt: number | null;
+  /** handed over to the customer */
+  handedAt: number | null;
+  lines: { name: string; qty: number; price: number }[];
+  items: number;
+  subtotal: number;
+  gst: number;
+  total: number;
+  paidAt: number;
+  payment: { method: PayMethod; amount: number; mode: "test" };
+}
+
+/** What the counter's Takeaway page shows. */
+export interface TakeawayView {
+  now: number;
+  shop: ShopReceiptSettings;
+  /** today's takeaway orders, newest first */
+  orders: TakeawayOrder[];
+  nextToken: number;
+  menu: import("./menu").MenuView;
+  /** set after "place": the order just billed */
+  placed?: TakeawayOrder;
 }
