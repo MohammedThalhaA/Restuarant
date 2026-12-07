@@ -1,9 +1,11 @@
 "use client";
 
+import { useState } from "react";
 import { motion } from "motion/react";
-import { Check, Flame, Printer, RotateCcw, ShoppingBag, StickyNote } from "lucide-react";
+import { Check, Flame, Printer, RotateCcw, ShoppingBag, StickyNote, X } from "lucide-react";
 import type { KitchenTicket } from "@/lib/api-types";
 import type { StationId } from "@/lib/stations";
+import { STATIONS } from "@/lib/stations";
 import { mmss } from "@/lib/use-live";
 
 type Act = (action: string, roundId: string, itemId?: string) => void;
@@ -46,6 +48,7 @@ export function Ticket({
   fresh: boolean;
   waiterName: string;
 }) {
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const timer = timerOf(t, now);
   const done = t.items.filter((i) => i.doneAt).length;
   const late = timer.tone === "late";
@@ -139,26 +142,23 @@ export function Ticket({
       </ul>
 
       {/* actions */}
-      <div className="mt-3 flex items-center gap-2.5">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         {t.status === "new" && (
           <>
-            <button type="button" disabled={busy} onClick={() => act("start", t.id)} className="group flex h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-ink text-[14px] font-bold text-white hover:bg-ink-soft hover:shadow-nav disabled:opacity-60">
+            <button type="button" disabled={busy} onClick={() => act("start", t.id)} className="group flex h-[44px] min-w-[140px] flex-1 items-center justify-center gap-2 rounded-full bg-ink text-[13.5px] font-bold text-white hover:bg-ink-soft hover:shadow-nav disabled:opacity-60">
               <Flame className="size-[18px] transition-transform duration-300 group-hover:scale-125 group-hover:-rotate-12" /> Start cooking
-            </button>
-            <button type="button" onClick={() => printTicket(t)} title="Print ticket" aria-label="Print ticket" className="grid size-[46px] place-items-center rounded-full bg-surface hover:bg-line">
-              <Printer className="size-[18px]" />
             </button>
           </>
         )}
         {t.status === "cooking" && (
           <>
-            <div className="flex-1">
+            <div className="min-w-[120px] flex-1">
               <span className="mb-1 block text-[11px] font-bold text-muted">{done} of {t.items.length} dishes ready</span>
               <div className="h-1.5 overflow-hidden rounded-full bg-surface">
                 <motion.div className="h-full rounded-full bg-spice" animate={{ width: `${(done / t.items.length) * 100}%` }} />
               </div>
             </div>
-            <button type="button" disabled={busy} onClick={() => act("all-ready", t.id)} className="h-[46px] rounded-full bg-leaf-500 px-5 text-[14px] font-bold text-white hover:bg-leaf-600 hover:shadow-[0_8px_20px_rgb(127_165_58/0.4)] disabled:opacity-60">
+            <button type="button" disabled={busy} onClick={() => act("all-ready", t.id)} className="h-[44px] rounded-full bg-leaf-500 px-4 text-[13.5px] font-bold text-white hover:bg-leaf-600 hover:shadow-[0_8px_20px_rgb(127_165_58/0.4)] disabled:opacity-60">
               Mark all ready
             </button>
           </>
@@ -180,13 +180,49 @@ export function Ticket({
                 {waiterName.split(" ")[0]} notified
               </span>
             )}
-            <button type="button" disabled={busy} onClick={() => act("picked", t.id)} className="h-[46px] flex-1 rounded-full border-[1.5px] border-ink/12 bg-white text-[14px] font-bold hover:border-ink hover:bg-ink hover:text-white disabled:opacity-60">
+            <button type="button" disabled={busy} onClick={() => act("picked", t.id)} className="h-[44px] min-w-[110px] flex-1 rounded-full border-[1.5px] border-ink/12 bg-white text-[13.5px] font-bold hover:border-ink hover:bg-ink hover:text-white disabled:opacity-60">
               {t.takeaway !== null ? "Handed over" : "Picked up"}
             </button>
-            <button type="button" disabled={busy} onClick={() => act("back-to-cooking", t.id)} title="Send back to cooking" aria-label="Send back to cooking" className="group grid size-[46px] place-items-center rounded-full bg-white hover:bg-surface">
+            <button type="button" disabled={busy} onClick={() => act("back-to-cooking", t.id)} title="Send back to cooking" aria-label="Send back to cooking" className="group grid size-[44px] shrink-0 place-items-center rounded-full bg-white hover:bg-surface">
               <RotateCcw className="size-[17px] transition-transform duration-500 group-hover:-rotate-180" />
             </button>
           </>
+        )}
+        <button
+          type="button"
+          onClick={() => printKOT(t)}
+          title="Print KOT (Kitchen Order Ticket)"
+          aria-label="Print KOT"
+          className={`flex h-[44px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-extrabold ${t.status === "ready" ? "bg-white hover:bg-surface" : "bg-surface hover:bg-line"}`}
+        >
+          <Printer className="size-4" /> KOT
+        </button>
+        {t.status !== "ready" && (
+          confirmCancel ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setConfirmCancel(false);
+                act("cancel", t.id);
+              }}
+              onBlur={() => setConfirmCancel(false)}
+              className="h-[44px] shrink-0 rounded-full bg-nonveg px-3.5 text-[12px] font-extrabold text-white disabled:opacity-60"
+            >
+              Confirm cancel?
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirmCancel(true)}
+              title="Cancel order"
+              aria-label="Cancel order"
+              className="grid size-[44px] shrink-0 place-items-center rounded-full bg-[#fdecea] text-nonveg hover:bg-nonveg hover:text-white disabled:opacity-60"
+            >
+              <X className="size-4" />
+            </button>
+          )
         )}
       </div>
     </motion.article>
@@ -201,16 +237,38 @@ function VegMark({ veg }: { veg: boolean }) {
   );
 }
 
-/** Opens a small printable kitchen ticket. */
-function printTicket(t: KitchenTicket) {
-  const w = window.open("", "_blank", "width=380,height=600");
+/** Opens an 80mm Kitchen Order Ticket (KOT) print window. */
+function printKOT(t: KitchenTicket) {
+  const w = window.open("", "_blank", "width=360,height=620");
   if (!w) return;
-  const rows = t.items.map((i) => `<tr><td style="font-size:20px;font-weight:800;padding:4px 10px 4px 0">${i.qty}×</td><td style="font-size:18px">${i.name}</td></tr>`).join("");
-  const head = t.takeaway !== null ? `Takeaway #${t.takeaway}` : `Table ${t.table}`;
-  w.document.write(`<!doctype html><title>${head}</title><body style="font-family:system-ui;padding:16px">
-    <h1 style="margin:0;font-size:34px">${head}</h1>
-    <p style="margin:4px 0 12px;color:#555">Order #${t.code}${t.round > 1 ? ` · round ${t.round}` : ""} · ${timeFmt.format(t.placedAt)}</p>
-    ${t.note ? `<p style="font-weight:700;border:2px solid #000;padding:8px">${t.note.replace(/</g, "&lt;")}</p>` : ""}
-    <table>${rows}</table><script>print();setTimeout(()=>close(),300)</script></body>`);
+  const esc = (s: string) => s.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" })[c]!);
+  const stationName = (id: StationId) => STATIONS.find((s) => s.id === id)?.name ?? id;
+  const rows = t.items
+    .map(
+      (i) => `<tr>
+        <td style="font-size:18px;font-weight:800;padding:6px 8px 6px 0;vertical-align:top;width:44px">${i.qty}×</td>
+        <td style="padding:6px 0;font-size:15px;font-weight:700">${esc(i.name)}<div style="font-size:11px;color:#555;font-weight:600">${esc(stationName(i.station))}</div></td>
+      </tr>`,
+    )
+    .join("");
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8" /><title>KOT #${esc(t.code)}</title>
+  <style>@page{size:80mm auto;margin:4mm}body{width:72mm;margin:0 auto;font-family:"Courier New",monospace;color:#141414;padding:8px 4px}</style>
+  </head><body>
+    <div style="text-align:center;border-bottom:2px solid #141414;padding-bottom:6px;margin-bottom:8px">
+      <div style="font-size:12px;font-weight:800;letter-spacing:1px">KITCHEN ORDER TICKET (KOT)</div>
+      <div style="font-size:24px;font-weight:800;margin-top:2px">${t.takeaway !== null ? `TAKEAWAY #${t.takeaway}` : `TABLE ${t.table}`}</div>
+    </div>
+    <div style="font-size:11.5px;line-height:1.5;margin-bottom:8px">
+      <div><b>KOT / Order:</b> #${esc(t.code)}${t.round > 1 ? ` (Round ${t.round})` : ""}</div>
+      <div><b>Time:</b> ${timeFmt.format(t.placedAt)}</div>
+      ${t.by ? `<div><b>Guest:</b> ${esc(t.by)}</div>` : ""}
+    </div>
+    ${t.note ? `<div style="border:2px solid #141414;padding:6px 8px;margin-bottom:8px;font-size:12px;font-weight:800">NOTE: ${esc(t.note)}</div>` : ""}
+    <div style="border-top:1px dashed #666;border-bottom:1px dashed #666;padding:4px 0">
+      <table style="width:100%;border-collapse:collapse">${rows}</table>
+    </div>
+    <div style="text-align:center;font-size:11px;margin-top:10px">-- END OF KOT --</div>
+    <script>print();setTimeout(()=>close(),350)</script>
+  </body></html>`);
   w.document.close();
 }

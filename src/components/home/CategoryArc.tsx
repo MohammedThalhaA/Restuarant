@@ -10,7 +10,7 @@ import { HERO_PATH, VIEW_H, VIEW_W } from "@/components/orders/geometry";
 const CX = 195;
 const CY = -5;
 const R = 245;
-const STEP = 21; // degrees between neighbouring categories
+const STEP = 17; // degrees between neighbouring categories
 const SIZE_SELECTED = 76;
 const SIZE_OTHER = 58;
 const PX_PER_STEP = 90; // horizontal drag distance that moves one category
@@ -65,8 +65,8 @@ export function CategoryArc({ categories, selected, onSelect }: Props) {
         el.style.left = `${(x / VIEW_W) * 100}%`;
         el.style.top = `${(y / VIEW_H) * 100}%`;
         el.style.setProperty("--size", `${(size / VIEW_W) * 100}cqw`);
-        el.style.opacity = String(angle > 50 ? Math.max(0, 1 - (angle - 50) / 16) : 1);
-        el.style.pointerEvents = angle > 60 ? "none" : "auto";
+        el.style.opacity = String(angle > 62 ? Math.max(0, 1 - (angle - 62) / 14) : 1);
+        el.style.pointerEvents = angle > 75 ? "none" : "auto";
         el.style.zIndex = String(100 - Math.round(Math.abs(d) * 10));
         const label = el.lastElementChild as HTMLElement | null;
         if (label) label.style.opacity = String(Math.abs(d) > 1.4 ? Math.max(0, 1 - (Math.abs(d) - 1.4) * 2.5) : 1);

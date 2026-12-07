@@ -22,7 +22,7 @@ export function CounterShell({ children }: { children: ReactNode }) {
     <StaffGate title="Counter sign-in" icon={<CreditCard className="size-8" />}>
       {(onSignedOut) => (
         <SignOut.Provider value={onSignedOut}>
-          <div className="flex h-dvh overflow-hidden bg-[radial-gradient(1200px_640px_at_42%_45%,#fff_0%,var(--color-backdrop)_72%)] text-ink print:block print:h-auto print:overflow-visible print:bg-white">
+          <div className="flex min-h-dvh flex-col bg-[radial-gradient(1200px_640px_at_42%_45%,#fff_0%,var(--color-backdrop)_72%)] text-ink md:flex-row xl:h-dvh xl:overflow-hidden print:block print:h-auto print:overflow-visible print:bg-white">
             <CounterSidebar onSignedOut={onSignedOut} />
             <motion.div
               key={path}

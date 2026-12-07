@@ -23,12 +23,29 @@ export const GET = route({ history: true }, async (req: Request) => {
  *   { action: "picked", roundId }              — waiter took the food from the pass
  *   { action: "layout", layout: { rooms, tables } } — saves the floor plan (Edit layout)
  */
+const NO_TABLE_ACTIONS = new Set(["picked", "save-receipt", "set-round-status", "update-item-qty", "cancel-round"]);
+
 export const POST = route({ history: true }, async (req: Request) => {
   if (!isStaff(req)) return bad("Staff only", 401);
-  const { action, table, method, at, roundId, receipt, layout } = await body<{ action?: string; table?: number; method?: PayMethod; at?: number; roundId?: string; receipt?: Partial<ShopReceiptSettings>; layout?: LayoutInput }>(req);
+  const payload = await body<{
+    action?: string;
+    table?: number;
+    method?: PayMethod;
+    at?: number;
+    roundId?: string;
+    itemId?: string;
+    menuId?: string;
+    qty?: number;
+    status?: "new" | "cooking" | "ready" | "served";
+    discount?: { type: "percent" | "flat"; value: number; reason?: string } | null;
+    receipt?: Partial<ShopReceiptSettings>;
+    layout?: LayoutInput;
+  }>(req);
+  const { layout, ...input } = payload;
+  const { action, table, method, at } = input;
   if (!action) return bad("Missing action");
   if (action === "layout") return attempt(() => saveLayout(layout ?? {})) ?? Response.json(viewCounter());
-  if (action !== "picked" && action !== "save-receipt" && !(Number.isInteger(table) && table! >= 1 && table! <= 999)) return bad("Unknown table");
+  if (!NO_TABLE_ACTIONS.has(action) && !(Number.isInteger(table) && table! >= 1 && table! <= 999)) return bad("Unknown table");
   if (method && !METHODS.has(method)) return bad("Choose how they paid");
-  return attempt(() => counterAction(action, { table, method, at: Number(at), roundId, receipt })) ?? Response.json(viewCounter());
+  return attempt(() => counterAction(action, { ...input, at: Number(at) })) ?? Response.json(viewCounter());
 });

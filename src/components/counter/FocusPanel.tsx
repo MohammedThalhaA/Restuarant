@@ -17,13 +17,16 @@ const DISH_PILL: Record<CounterOrder["status"], { label: string; cls: string }> 
 };
 
 /** Right panel: the picked table up close, its order, and the bill (SettleCard). */
-export function FocusPanel({ t, room, shop, now, onPay, onCleaned }: {
+export function FocusPanel({ t, room, shop, menu, now, onPay, onCleaned, onAction }: {
   t: CounterTable | null;
   room: string | null;
   shop: ShopReceiptSettings;
+  /** orderable dishes, for adding items from the bill's Orders window */
+  menu: { id: string; name: string; price: number }[];
   now: number;
   onPay: (table: number, method: PayMethod) => Promise<void>;
   onCleaned: (table: number) => Promise<void>;
+  onAction: (payload: Record<string, unknown>, done?: string) => Promise<void>;
 }) {
   if (!t) {
     return (
@@ -37,7 +40,7 @@ export function FocusPanel({ t, room, shop, now, onPay, onCleaned }: {
           <b className="text-[16px] font-extrabold">Pick a table</b>
           <p className="text-[12.5px] font-medium text-muted">Tap any table on the floor to see its order and settle the bill here.</p>
         </div>
-        <SettleCard t={null} shop={shop} now={now} onPay={onPay} onCleaned={onCleaned} />
+        <SettleCard t={null} shop={shop} menu={menu} now={now} onPay={onPay} onCleaned={onCleaned} onAction={onAction} />
       </>
     );
   }
@@ -136,7 +139,7 @@ export function FocusPanel({ t, room, shop, now, onPay, onCleaned }: {
       )}
 
       <div className="shrink-0">
-        <SettleCard t={t} shop={shop} now={now} onPay={onPay} onCleaned={onCleaned} />
+        <SettleCard t={t} shop={shop} menu={menu} now={now} onPay={onPay} onCleaned={onCleaned} onAction={onAction} />
       </div>
     </>
   );

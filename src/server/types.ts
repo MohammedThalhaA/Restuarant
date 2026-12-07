@@ -47,6 +47,7 @@ export interface StoredTable {
   billRequestedAt: number | null;
   paidAt: number | null;
   payment: { method: PayMethod; amount: number; mode: "test" } | null;
+  discount?: { type: "percent" | "flat"; value: number; reason?: string } | null;
   rating: { stars: number; comment: string } | null;
   requests: StoredRequest[];
   /** a guest pass (QR scan) points at this session, so it's saved even before anything is ordered */

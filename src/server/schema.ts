@@ -75,10 +75,12 @@ CREATE TABLE IF NOT EXISTS table_sessions (
   pay_mode          text CHECK (pay_mode = 'test'),
   rating_stars      smallint CHECK (rating_stars BETWEEN 1 AND 5),
   rating_comment    text CHECK (length(rating_comment) <= 500),
+  discount          jsonb,
   closed_at         timestamptz,
   cleaned_at        timestamptz,
   CHECK ((pay_method IS NULL) = (paid_at IS NULL))
 );
+ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS discount jsonb;
 -- one open (not yet closed) session per table
 CREATE UNIQUE INDEX IF NOT EXISTS table_sessions_one_open ON table_sessions (table_no) WHERE closed_at IS NULL;
 CREATE INDEX IF NOT EXISTS table_sessions_by_closed ON table_sessions (closed_at);

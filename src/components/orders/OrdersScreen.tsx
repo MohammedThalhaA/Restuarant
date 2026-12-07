@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowRight, BellRing, Check, ReceiptText, UtensilsCrossed } from "lucide-react";
+import { ArrowRight, BellRing, Check, ReceiptText, StickyNote, UtensilsCrossed } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
 import type { MascotState } from "@/components/mascot/mascot";
 import { useMascot } from "@/components/mascot/useMascot";
@@ -106,7 +106,7 @@ export function OrdersScreen({ table, mascotClips }: { table: number; mascotClip
     void send(`/api/tables/${table}/requests`, { kind: r.id }, { id: Date.now(), icon: "ok", text: `${waiterFirstName} will bring: ${r.label.toLowerCase()}` });
   };
 
-  const orderCode = view ? view.sessionId.slice(0, 4).toUpperCase() : "····";
+  const orderCode = view ? (view.rounds.at(-1)?.code ?? view.sessionId.slice(0, 4).toUpperCase()) : "····";
 
   return (
     <div className="min-h-dvh bg-backdrop">
@@ -141,6 +141,20 @@ export function OrdersScreen({ table, mascotClips }: { table: number; mascotClip
                 table={table}
                 eta={eta}
               />
+              {view.rounds.some((r) => r.note) && (
+                <div className="space-y-1.5">
+                  {view.rounds
+                    .filter((r) => r.note)
+                    .map((r) => (
+                      <p key={r.id} className="flex items-start gap-2 rounded-2xl bg-[#fff0e8] px-3.5 py-2.5 text-[12.5px] font-semibold text-spice">
+                        <StickyNote className="mt-0.5 size-4 shrink-0" />
+                        <span>
+                          <b className="font-bold">Special note:</b> {r.note}
+                        </span>
+                      </p>
+                    ))}
+                </div>
+              )}
               <ItemCards items={items} now={now} />
               <Link
                 href={`/table/${table}`}

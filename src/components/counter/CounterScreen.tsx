@@ -425,7 +425,7 @@ export function CounterScreen() {
                 <EditHints room={room?.name ?? ""} tables={scene.length} seats={seatsHere} />
               )
             ) : (
-              <FocusPanel t={shown} room={shown?.place ? rooms.find((r) => r.id === shown.place!.room)?.name ?? null : null} shop={v.shop} now={now} onPay={pay} onCleaned={cleaned} />
+              <FocusPanel t={shown} room={shown?.place ? rooms.find((r) => r.id === shown.place!.room)?.name ?? null : null} shop={v.shop} menu={v.menu} now={now} onPay={pay} onCleaned={cleaned} onAction={post} />
             )}
           </section>
         </div>
@@ -732,16 +732,32 @@ function ShopSettingsModal({
             </label>
           </div>
 
-          <label className="block">
-            <span className="mb-1 block font-bold text-ink/80">GSTIN (optional)</span>
-            <input
-              type="text"
-              value={form.gstin}
-              onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })}
-              placeholder="29ABCDE1234F1Z5"
-              className="h-10 w-full rounded-xl border border-line bg-surface px-3 font-semibold uppercase outline-none focus:border-ink focus:bg-white"
-            />
-          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="mb-1 block font-bold text-ink/80">GSTIN (optional)</span>
+              <input
+                type="text"
+                value={form.gstin}
+                onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })}
+                placeholder="29ABCDE1234F1Z5"
+                className="h-10 w-full rounded-xl border border-line bg-surface px-3 font-semibold uppercase outline-none focus:border-ink focus:bg-white"
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block font-bold text-ink/80">Service Charge (%)</span>
+              <input
+                type="number"
+                min={0}
+                max={25}
+                step="0.5"
+                value={form.serviceChargePct}
+                onChange={(e) => setForm({ ...form, serviceChargePct: Number(e.target.value) })}
+                placeholder="5"
+                className="h-10 w-full rounded-xl border border-line bg-surface px-3 font-semibold outline-none focus:border-ink focus:bg-white"
+              />
+            </label>
+          </div>
         </div>
 
         <div className="flex gap-2 border-t border-line bg-surface px-6 py-4">
