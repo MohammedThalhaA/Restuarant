@@ -1,24 +1,20 @@
-// The live menu: kept in the server state (web/.data/state.json) and edited on the counter's
-// Menu page. Server-only.
+// The live menu: kept in Postgres (menu_categories / menu_items / menu_photos) and edited on
+// the counter's Menu page. Server-only.
 //
 // Deleting a dish or category only marks it deleted: orders and bills from before still need
 // its name and photo. Hidden dishes stay in the manager but guests don't see them.
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
-import { SEED_MENU, TINTS, type Category, type MenuDish, type MenuItem, type MenuView } from "@/lib/menu";
+import { TINTS, type Category, type MenuDish, type MenuView } from "@/lib/menu";
 import { STATIONS, stationOf, type StationId } from "@/lib/stations";
-import { save, state } from "./store";
+import { query, state } from "./db";
+import type { StoredCategory, StoredDish } from "./types";
 
-export type StoredDish = MenuItem & { deleted?: boolean };
-export type StoredCategory = Omit<Category, "items"> & { deleted?: boolean; items: StoredDish[] };
+export type { StoredCategory, StoredDish };
+const save = () => {}; // changes are saved when the request finishes (db.ts)
 
 export const NO_PHOTO = "/menu/no-photo.png";
-const UPLOAD_DIR = path.join(process.cwd(), ".data", "uploads");
 const PHOTO_URL = "/api/menu/photo/";
-
-export const seedMenu = (): StoredCategory[] => structuredClone(SEED_MENU);
 
 const categories = () => state().menu;
 const liveCategories = () => categories().filter((c) => !c.deleted);
@@ -250,24 +246,19 @@ function sniff(b: Uint8Array): keyof typeof TYPES | null {
 
 export const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
 
-/** Saves an uploaded dish photo and returns the address to use as the dish's image. */
-export function savePhoto(bytes: Uint8Array) {
+/** Saves an uploaded dish photo (in the database) and returns the address to use as the dish's image. */
+export async function savePhoto(bytes: Uint8Array) {
   if (bytes.length > MAX_PHOTO_BYTES) throw new Error("That photo is too big (max 4 MB)");
   const ext = sniff(bytes);
   if (!ext) throw new Error("Use a JPG, PNG or WebP photo");
-  mkdirSync(UPLOAD_DIR, { recursive: true });
   const name = `${randomUUID().replace(/-/g, "").slice(0, 12)}.${ext}`;
-  writeFileSync(path.join(UPLOAD_DIR, name), bytes);
+  await query(`INSERT INTO menu_photos (name, content_type, bytes) VALUES ($1, $2, $3)`, [name, TYPES[ext], Buffer.from(bytes)]);
   return `${PHOTO_URL}${name}`;
 }
 
 /** Reads an uploaded photo by file name, or null. */
-export function readPhoto(name: string) {
-  const m = /^([a-f0-9]{12})\.(jpg|png|webp)$/.exec(name);
-  if (!m) return null;
-  try {
-    return { bytes: readFileSync(path.join(UPLOAD_DIR, name)), type: TYPES[m[2] as keyof typeof TYPES] };
-  } catch {
-    return null;
-  }
+export async function readPhoto(name: string) {
+  if (!/^[a-f0-9]{12}\.(jpg|png|webp)$/.test(name)) return null;
+  const r = await query<{ bytes: Buffer; content_type: string }>(`SELECT bytes, content_type FROM menu_photos WHERE name = $1`, [name]);
+  return r.rows[0] ? { bytes: r.rows[0].bytes, type: r.rows[0].content_type } : null;
 }

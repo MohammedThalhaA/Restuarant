@@ -6,49 +6,22 @@
 //  - a player can challenge someone at another table, or open a game anyone can join;
 //  - moves are sent to the server, which checks the rules and whose turn it is; both phones
 //    poll and see the new board within a second or two.
-// Rooms live in memory (they're short-lived); table win counts are kept for the day.
+// Players, rooms and today's table wins are kept in Postgres (game_players / game_rooms / game_wins).
 
 import { randomUUID } from "node:crypto";
 import type { LobbyView, RoomView } from "@/lib/api-types";
-import type { Board, GameKind } from "@/lib/games-rules";
+import type { GameKind } from "@/lib/games-rules";
 import { GAMES, applyMove, emptyBoard, outcome } from "@/lib/games-rules";
-
-interface Player {
-  id: string;
-  name: string;
-  table: number;
-  lastSeen: number;
-}
-
-interface Room {
-  id: string;
-  kind: GameKind;
-  status: "waiting" | "playing" | "finished";
-  players: Player[]; // [0] plays X / first disc
-  invitedId: string | null;
-  board: Board;
-  turn: 0 | 1;
-  winner: 0 | 1 | null;
-  draw: boolean;
-  line: number[];
-  lastMove: number | null;
-  rematch: [boolean, boolean];
-  forfeit: boolean;
-  createdAt: number;
-  updatedAt: number;
-}
+import { state } from "./db";
+import type { Player, Room } from "./types";
 
 const ONLINE_MS = 12_000;
-const g = globalThis as unknown as {
-  __abcGames?: { players: Map<string, Player>; rooms: Map<string, Room>; wins: Map<number, number>; day: string };
-};
 
+/** The games data for this request (loaded from the database by the games API — see db.ts). */
 function db() {
-  const day = new Date().toDateString();
-  if (!g.__abcGames || g.__abcGames.day !== day) {
-    g.__abcGames = { players: new Map(), rooms: new Map(), wins: new Map(), day };
-  }
-  return g.__abcGames;
+  const games = state().games;
+  if (!games) throw new Error("games data not loaded — wrap the route with route({ games: true }, …)");
+  return games;
 }
 
 function prune(now: number) {

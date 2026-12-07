@@ -1,19 +1,21 @@
-// Server-side state for tables, orders, the kitchen, bills and menu availability.
-// Server-only: uses the file system. Import it only from route handlers / server code.
+// Tables, orders, the kitchen, bills and the counter. Server-only.
 //
-// Storage: kept in memory and saved to web/.data/state.json so a restart keeps everything.
-// Swap this file for a real database (SQLite/Postgres) later — the API stays the same.
+// Storage: Postgres (see db.ts). Route handlers run inside withStore(), which loads the data,
+// lets these plain functions read and change it through state(), and saves what changed.
 //
 // Order flow (driven by the kitchen screen):
 //   placed ──Start cooking──▶ cooking ──tick each dish / Mark all ready──▶ ready ──Picked up──▶ served
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ItemStatus } from "@/lib/order";
 import type { CounterOrder, CounterTable, CounterView, FloorStatus, KitchenTicket, KitchenView, LiveRound, PayMethod, TableView } from "@/lib/api-types";
-import { FLOOR_TABLES } from "@/lib/floor";
-import { findDish, isOrderable, menuDishes, seedMenu, stationFor, type StoredCategory } from "./menu";
+import { startOfDay, startOfHour } from "./clock";
+import { newCode, state } from "./db";
+import { findDish, isOrderable, menuDishes, stationFor } from "./menu";
+import type { StoredItem, StoredRound, StoredTable, TableConfig } from "./types";
+
+export { newCode, state };
+export type { TableConfig };
 
 const MIN = 60_000;
 /** Until the kitchen starts an order, customers see this much waiting time added to the dish's prep time. */
@@ -21,119 +23,14 @@ const EXPECTED_ACCEPT_MS = 1 * MIN;
 /** Rough time from "ready" to "on the table", used only for the customer's estimate. */
 const EXPECTED_SERVE_MS = 1 * MIN;
 
-interface StoredItem {
-  id: string;
-  menuId: string;
-  qty: number;
-  price: number;
-  prep: number;
-  /** when the cook ticked this dish as done */
-  doneAt?: number | null;
-}
-
-interface StoredRound {
-  id: string;
-  placedAt: number;
-  by?: string;
-  note?: string;
-  /** kitchen pressed "Start cooking" */
-  acceptedAt?: number | null;
-  /** every dish done */
-  readyAt?: number | null;
-  /** waiter picked it up from the pass */
-  pickedAt?: number | null;
-  items: StoredItem[];
-}
-
-interface StoredTable {
-  sessionId: string;
-  openedAt: number;
-  rounds: StoredRound[];
-  billRequestedAt: number | null;
-  paidAt: number | null;
-  payment: { method: PayMethod; amount: number; mode: "test" } | null;
-  rating: { stars: number; comment: string } | null;
-  /** doneAt: the counter / waiter handled it */
-  requests: { kind: string; at: number; doneAt?: number | null }[];
-}
-
-/** A table the restaurant has, with the secret code printed in its QR. */
-export interface TableConfig {
-  table: number;
-  seats: number;
-  code: string;
-  codeAt: number;
-  printedAt: number | null;
-  /** QR scans today */
-  scans: { day: string; count: number };
-}
-
-interface State {
-  tables: Record<string, StoredTable>;
-  history: (StoredTable & { table: number; cleanedAt?: number })[];
-  soldOut: string[];
-  tableConfig: TableConfig[];
-  /** address printed in every QR; null = whatever address the counter is opened on */
-  settings: { baseUrl: string | null };
-  /** the live menu (edited on the counter's Menu page) */
-  menu: StoredCategory[];
-}
-
-/* ------------------------------------------------------------------ */
-/* Persistence                                                         */
-/* ------------------------------------------------------------------ */
-
-const FILE = path.join(process.cwd(), ".data", "state.json");
-const g = globalThis as unknown as { __abcState?: State; __abcSaveTimer?: NodeJS.Timeout; __abcSeen?: Map<number, number> };
-
-export function state(): State {
-  if (!g.__abcState) {
-    let loaded: Partial<State> = {};
-    try {
-      loaded = JSON.parse(readFileSync(FILE, "utf8")) as Partial<State>;
-    } catch {
-      /* first run */
-    }
-    g.__abcState = {
-      tables: loaded.tables ?? {},
-      history: loaded.history ?? [],
-      soldOut: loaded.soldOut ?? [],
-      // first run: the tables on the floor picture, each with a fresh secret code
-      tableConfig: loaded.tableConfig ?? FLOOR_TABLES.map((f) => newTableConfig(f.table, f.seats)),
-      settings: loaded.settings ?? { baseUrl: null },
-      // first run: copy the starting menu from src/lib/menu.ts
-      menu: loaded.menu ?? seedMenu(),
-    };
-    // keep new secret codes (and the copied menu) on disk straight away, so a restart can't change them
-    if (!loaded.tableConfig || !loaded.menu) save();
-  }
-  return g.__abcState;
-}
-
-const CODE_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"; // no 0/o, 1/l/i look-alikes
-export function newCode() {
-  const bytes = new Uint8Array(6);
-  crypto.getRandomValues(bytes);
-  return [...bytes].map((b) => CODE_CHARS[b % CODE_CHARS.length]).join("");
-}
-
 export function newTableConfig(table: number, seats: number): TableConfig {
   return { table, seats, code: newCode(), codeAt: Date.now(), printedAt: null, scans: { day: "", count: 0 } };
 }
 
 export const tableConfigs = () => [...state().tableConfig].sort((a, b) => a.table - b.table);
 
-export function save() {
-  clearTimeout(g.__abcSaveTimer);
-  g.__abcSaveTimer = setTimeout(() => {
-    try {
-      mkdirSync(path.dirname(FILE), { recursive: true });
-      writeFileSync(FILE, JSON.stringify(state()));
-    } catch (e) {
-      console.error("Could not save state", e);
-    }
-  }, 300);
-}
+/** Changes are written to the database when the request finishes (see withStore in db.ts). */
+export function save() {}
 
 /* ------------------------------------------------------------------ */
 /* Tables (customer side)                                              */
@@ -146,10 +43,9 @@ function freshTable(): StoredTable {
   };
 }
 
-/** A customer phone has this table's page open (kept in memory only). */
-const seen = () => (g.__abcSeen ??= new Map());
+/** A customer phone has this table's page open. */
 export function touchTable(table: number) {
-  seen().set(table, Date.now());
+  state().seen[table] = Date.now();
 }
 
 export function getTable(table: number): StoredTable {
@@ -227,7 +123,7 @@ export function placeOrder(table: number, lines: Record<string, number>, by?: st
 }
 
 export function addRequest(table: number, kind: string) {
-  getTable(table).requests.push({ kind: kind.slice(0, 30), at: Date.now() });
+  getTable(table).requests.push({ id: randomUUID(), kind: kind.slice(0, 30), at: Date.now() });
   save();
 }
 
@@ -321,11 +217,7 @@ export function kitchenAction(action: string, roundId: string, itemId?: string) 
   save();
 }
 
-const startOfToday = () => {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-};
+const startOfToday = () => startOfDay();
 
 export function viewKitchen(now = Date.now()): KitchenView {
   const tickets: KitchenTicket[] = [];
@@ -407,7 +299,7 @@ function counterTable(table: number, t: StoredTable | undefined, now: number): C
   }
   const gst = Math.round(subtotal * 0.05 * 100) / 100;
   const rounds = t?.rounds ?? [];
-  const lastSeen = seen().get(table) ?? 0;
+  const lastSeen = state().seen[table] ?? 0;
   const readyRounds = rounds.filter((r) => r.readyAt && !r.pickedAt).map((r) => r.id);
 
   let status: FloorStatus = "free";
@@ -446,7 +338,7 @@ export function viewCounter(now = Date.now()): CounterView {
   const s = state();
   const numbers = new Set<number>(s.tableConfig.map((c) => c.table));
   for (const [n, t] of Object.entries(s.tables)) if (t.rounds.length) numbers.add(Number(n));
-  for (const n of seen().keys()) numbers.add(n);
+  for (const n of Object.keys(s.seen)) numbers.add(Number(n));
   const tables = [...numbers].sort((a, b) => a - b).map((n) => counterTable(n, s.tables[n], now));
 
   const today = startOfToday();
@@ -455,12 +347,11 @@ export function viewCounter(now = Date.now()): CounterView {
   const sales = paidToday.reduce((sum, t) => sum + (t.payment?.amount ?? 0), 0);
   const roundsToday = sessions.flatMap((t) => t.rounds.filter((r) => r.placedAt >= today).map((r) => ({ table: t.table, r })));
 
-  const hourStart = new Date(now);
-  hourStart.setMinutes(0, 0, 0);
+  const hourStart = startOfHour(now);
   const hourly = Array.from({ length: 6 }, (_, i) => {
-    const from = hourStart.getTime() - (5 - i) * 3_600_000;
+    const from = hourStart - (5 - i) * 3_600_000;
     return {
-      hour: new Date(from).getHours(),
+      hour: Math.round((from - startOfDay(from)) / 3_600_000),
       sales: paidToday.filter((t) => t.paidAt! >= from && t.paidAt! < from + 3_600_000).reduce((sum, t) => sum + (t.payment?.amount ?? 0), 0),
     };
   });

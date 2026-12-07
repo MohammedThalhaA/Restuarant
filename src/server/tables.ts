@@ -9,6 +9,7 @@ import { networkInterfaces } from "node:os";
 import type { FloorStatus } from "@/lib/api-types";
 import { floorTable } from "@/lib/floor";
 import { RESTAURANT } from "@/lib/restaurant";
+import { dayKey } from "./clock";
 import { bad, parseTable } from "./http";
 import { isStaffToken } from "./staff";
 import { newCode, newTableConfig, save, state, tableConfigs, viewCounter } from "./store";
@@ -17,7 +18,7 @@ export const TABLE_COOKIE = "abc_table";
 const PASS_HOURS = 12;
 
 const config = (table: number) => state().tableConfig.find((c) => c.table === table);
-const today = () => new Date().toDateString();
+const today = () => dayKey();
 
 /* ------------------------------------------------------------------ */
 /* Access                                                              */

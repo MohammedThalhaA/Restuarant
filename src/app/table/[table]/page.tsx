@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { HomeScreen } from "@/components/home/HomeScreen";
+import { withStore } from "@/server/db";
 import { guestMenu } from "@/server/menu";
 
 export const metadata: Metadata = {
@@ -22,7 +23,8 @@ async function Menu({ params }: { params: PageProps<"/table/[table]">["params"] 
   const n = Number((await params).table);
   if (!Number.isInteger(n) || n < 1 || n > 999) notFound();
   await connection();
-  return <HomeScreen table={n} initialMenu={guestMenu()} />;
+  const menu = await withStore({}, () => guestMenu());
+  return <HomeScreen table={n} initialMenu={menu} />;
 }
 
 function HomeSkeleton() {

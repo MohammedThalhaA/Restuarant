@@ -7,7 +7,7 @@ export async function POST(req: Request) {
   if (!isStaff(req)) return bad("Staff only", 401);
   if (Number(req.headers.get("content-length") ?? 0) > MAX_PHOTO_BYTES) return bad("That photo is too big (max 4 MB)", 413);
   try {
-    return Response.json({ url: savePhoto(new Uint8Array(await req.arrayBuffer())) });
+    return Response.json({ url: await savePhoto(new Uint8Array(await req.arrayBuffer())) });
   } catch (e) {
     return bad(e instanceof Error ? e.message : "Couldn't save the photo");
   }

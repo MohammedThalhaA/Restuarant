@@ -3,16 +3,17 @@ import type { GameKind } from "@/lib/games-rules";
 import { attempt, bad, body } from "@/server/http";
 import { guestTable } from "@/server/tables";
 import { createRoom, decline, join, leave, lobby, move, rematch, touch } from "@/server/games";
+import { route } from "@/server/db";
 
 /** Lobby + my current game. Also checks this phone in as "online" (?table=5&player=<id>&name=<name>). */
-export async function GET(req: NextRequest) {
+export const GET = route({ games: true, lock: true }, async (req: NextRequest) => {
   const q = req.nextUrl.searchParams;
   const table = guestTable(req, q.get("table") ?? "");
   if (table instanceof Response) return table;
   const player = (q.get("player") ?? "").slice(0, 64);
   touch(player, (q.get("name") ?? "").trim(), table);
   return Response.json(lobby(player, table));
-}
+});
 
 type Action =
   | { action: "create"; kind: GameKind; invite?: string }
@@ -20,7 +21,7 @@ type Action =
   | { action: "move"; roomId: string; move: number };
 
 /** Every game action: { table, player, name, action, ... } → returns the fresh lobby. */
-export async function POST(req: Request) {
+export const POST = route({ games: true, lock: true }, async (req: Request) => {
   const b = await body<Action & { table?: number; player?: string; name?: string }>(req);
   const table = guestTable(req, String(b.table ?? ""));
   if (table instanceof Response) return table;
@@ -40,4 +41,4 @@ export async function POST(req: Request) {
     }
   });
   return err ?? Response.json(lobby(player, table));
-}
+});

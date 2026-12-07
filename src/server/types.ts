@@ -1,0 +1,117 @@
+// Shapes of the server's working data. Loaded from Postgres for each request (see db.ts),
+// changed by the plain functions in store.ts / tables.ts / menu.ts / games.ts, then the
+// changed rows are written back.
+
+import type { PayMethod } from "@/lib/api-types";
+import type { Board, GameKind } from "@/lib/games-rules";
+import type { Category, MenuItem } from "@/lib/menu";
+
+export interface StoredItem {
+  id: string;
+  menuId: string;
+  qty: number;
+  price: number;
+  prep: number;
+  /** when the cook ticked this dish as done */
+  doneAt?: number | null;
+}
+
+export interface StoredRound {
+  id: string;
+  placedAt: number;
+  by?: string;
+  note?: string;
+  /** kitchen pressed "Start cooking" */
+  acceptedAt?: number | null;
+  /** every dish done */
+  readyAt?: number | null;
+  /** waiter picked it up from the pass */
+  pickedAt?: number | null;
+  items: StoredItem[];
+}
+
+export interface StoredRequest {
+  id: string;
+  kind: string;
+  at: number;
+  /** the counter / waiter handled it */
+  doneAt?: number | null;
+}
+
+export interface StoredTable {
+  sessionId: string;
+  openedAt: number;
+  rounds: StoredRound[];
+  billRequestedAt: number | null;
+  paidAt: number | null;
+  payment: { method: PayMethod; amount: number; mode: "test" } | null;
+  rating: { stars: number; comment: string } | null;
+  requests: StoredRequest[];
+}
+
+/** A finished session: paid and moved off the table. */
+export type HistoryEntry = StoredTable & { table: number; cleanedAt?: number; closedAt?: number };
+
+/** A table the restaurant has, with the secret code printed in its QR. */
+export interface TableConfig {
+  table: number;
+  seats: number;
+  code: string;
+  codeAt: number;
+  printedAt: number | null;
+  /** QR scans today */
+  scans: { day: string; count: number };
+}
+
+export type StoredDish = MenuItem & { deleted?: boolean };
+export type StoredCategory = Omit<Category, "items"> & { deleted?: boolean; items: StoredDish[] };
+
+export interface Player {
+  id: string;
+  name: string;
+  table: number;
+  lastSeen: number;
+}
+
+export interface Room {
+  id: string;
+  kind: GameKind;
+  status: "waiting" | "playing" | "finished";
+  players: Player[]; // [0] plays X / first disc
+  invitedId: string | null;
+  board: Board;
+  turn: 0 | 1;
+  winner: 0 | 1 | null;
+  draw: boolean;
+  line: number[];
+  lastMove: number | null;
+  rematch: [boolean, boolean];
+  forfeit: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GamesState {
+  players: Map<string, Player>;
+  rooms: Map<string, Room>;
+  /** table → games won today */
+  wins: Map<number, number>;
+  day: string;
+}
+
+export interface State {
+  /** the open session at each table (by table number) */
+  tables: Record<string, StoredTable>;
+  /** closed sessions — only today's are loaded, and only when the screen needs them */
+  history: HistoryEntry[];
+  soldOut: string[];
+  tableConfig: TableConfig[];
+  /** address printed in every QR; null = whatever address the counter is opened on */
+  settings: { baseUrl: string | null };
+  /** the live menu (edited on the counter's Menu page) */
+  menu: StoredCategory[];
+  /** table → last time a guest phone had its menu open */
+  seen: Record<string, number>;
+  /** table games — only loaded for the games API */
+  games: GamesState | null;
+}

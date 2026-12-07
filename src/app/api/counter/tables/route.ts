@@ -1,12 +1,13 @@
 import { attempt, bad, body } from "@/server/http";
 import { isStaff } from "@/server/staff";
 import { tablesAction, viewTables } from "@/server/tables";
+import { route } from "@/server/db";
 
 /** Tables, their QR links and secret codes. Staff only. */
-export async function GET(req: Request) {
+export const GET = route({ history: true }, async (req: Request) => {
   if (!isStaff(req)) return bad("Staff only", 401);
   return Response.json(viewTables(req));
-}
+});
 
 /**
  * Staff only.
@@ -15,9 +16,9 @@ export async function GET(req: Request) {
  *   { action: "printed", tables: [] }  — cards were printed
  *   { action: "base", url | null }     — address used in every QR (null = the address the counter is open on)
  */
-export async function POST(req: Request) {
+export const POST = route({ history: true }, async (req: Request) => {
   if (!isStaff(req)) return bad("Staff only", 401);
   const b = await body<{ action?: string; table?: number; seats?: number; tables?: number[]; url?: string | null }>(req);
   if (!b.action) return bad("Missing action");
   return attempt(() => tablesAction(b.action!, b)) ?? Response.json(viewTables(req));
-}
+});

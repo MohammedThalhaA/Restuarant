@@ -50,7 +50,24 @@ Open http://localhost:3000/counter (staff PIN) → **Tables & QR** to print each
 6. The counter taps **Table wiped — free it**: that session goes to history and the next guests at the table start with an empty bill.
 7. A dish switched off on the kitchen screen shows as *Sold out* on every phone and can't be ordered.
 
-Server data is kept in `web/.data/state.json` (git-ignored). Delete it to start clean.
+## Database (PostgreSQL / Neon)
+
+Everything — tables and QR codes, the menu and dish photos, orders, bills, payments, requests, ratings and the table games — is stored in Postgres. The tables are created automatically on the first request (`src/server/schema.ts`) and a new database is filled with the starting menu and tables 1–5 (each with a fresh secret QR code).
+
+| Table | Holds |
+| --- | --- |
+| `restaurant_tables` | each table, seats, the secret code in its QR, printed / scans today |
+| `menu_categories` ─< `menu_items` | the live menu (deleted = only marked, old bills keep the name) |
+| `menu_photos` | dish photos uploaded on the counter |
+| `table_sessions` ─< `order_rounds` ─< `order_items` | one session per guest visit (one open session per table), its orders and dishes |
+| `table_requests` | water / waiter / plates … calls |
+| `guest_seen` | when a guest phone last had a table open |
+| `game_players`, `game_rooms`, `game_wins` | table games |
+| `app_settings` | the QR address and first-run flags |
+
+How it works (`src/server/db.ts`): each API request loads the data it needs in one round trip, the app logic changes it, and only the rows that changed are written back. Requests that change something hold a database lock until they're saved, so two phones ordering at the same moment never overwrite each other — even on different Vercel servers.
+
+**Vercel:** Project → Settings → Environment Variables → add `DATABASE_URL` (Neon's *pooled* connection string) and `STAFF_PIN`, then redeploy. `vercel.json` runs the functions in Singapore (`sin1`), next to the Neon database, so each request is fast.
 
 ## Settings (`web/.env.local`)
 
@@ -59,6 +76,8 @@ NEXT_PUBLIC_RESTAURANT_NAME=ABC Restaurant
 NEXT_PUBLIC_WIFI_SSID=ABC_Guest
 NEXT_PUBLIC_WIFI_PASSWORD=chaat2026
 STAFF_PIN=1234   # change this! used to open /kitchen and /counter
+DATABASE_URL=postgresql://…   # Neon connection string (pooled) — never commit it
+RESTAURANT_UTC_OFFSET_MINUTES=330   # optional: when "today" starts (default India, +5:30)
 ```
 
 ## Where things live
@@ -66,9 +85,9 @@ STAFF_PIN=1234   # change this! used to open /kitchen and /counter
 - `src/components/orders/` — Orders screen pieces (`CurvedHero`, `ChefAvatar`, `OrderSummary`, `ItemCards`, `WaiterCard`, `QuickRequestSheet`, `BillCard`)
 - `src/components/orders/geometry.ts` — shared curve / arc geometry
 - `src/components/BottomNav.tsx` — floating black capsule navigation
-- `src/lib/menu.ts` — menu types and the **starting** menu, copied into `.data/state.json` on the first run. After that the menu is edited on the counter (`/counter/menu`); `src/server/menu.ts` holds the live menu, edits and photo uploads (saved in `.data/uploads/`, served from `/api/menu/photo/…`). Deleted dishes are only marked deleted so old bills keep their names.
+- `src/lib/menu.ts` — menu types and the **starting** menu, copied into the database on the first run. After that the menu is edited on the counter (`/counter/menu`); `src/server/menu.ts` holds the live menu, edits and photo uploads (saved in the `menu_photos` table, served from `/api/menu/photo/…`). Deleted dishes are only marked deleted so old bills keep their names.
 - `src/lib/table-store.ts` — this phone's cart (sessionStorage)
-- `src/server/` — server state (`store.ts`: orders, kitchen, counter, bill, payment), table games (`games.ts`), staff PIN (`staff.ts`), tables + QR codes + table passes (`tables.ts`)
+- `src/server/` — database (`db.ts`, `schema.ts`), orders, kitchen, counter, bill, payment (`store.ts`), table games (`games.ts`), staff PIN (`staff.ts`), tables + QR codes + table passes (`tables.ts`)
 - `src/app/api/` — the API the phones talk to
 - `src/app/t/[slug]/route.ts` — where a scanned QR lands; `src/app/scan/` — the "scan the QR" page
 - `src/components/bill/`, `src/components/play/` — bill/payment and table-games screens
