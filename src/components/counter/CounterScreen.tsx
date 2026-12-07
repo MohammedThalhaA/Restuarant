@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
-import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, ChefHat, Check, HandPlatter, LayoutDashboard, LogOut, Maximize, Minimize, ReceiptText, Smartphone, Sparkles, Users, UtensilsCrossed, Volume2, VolumeX, IndianRupee } from "lucide-react";
+import { Bell, Check, HandPlatter, ReceiptText, Sparkles, Users, UtensilsCrossed, Volume2, VolumeX, IndianRupee } from "lucide-react";
 import type { CounterOrder, CounterTable, CounterView, PayMethod } from "@/lib/api-types";
 import { chime } from "@/lib/chime";
 import { FLOOR_TABLES, floorTable } from "@/lib/floor";
@@ -12,6 +11,7 @@ import { RESTAURANT } from "@/lib/restaurant";
 import { useLive, useServerNow } from "@/lib/use-live";
 import { Floor } from "./Floor";
 import { LiveSales } from "./LiveSales";
+import { CounterSidebar } from "./CounterSidebar";
 import { SettleCard } from "./SettleCard";
 import { STATUS, ago, attentionOf, rupees, type Attention } from "./status";
 
@@ -31,7 +31,6 @@ export function CounterScreen({ onSignedOut }: { onSignedOut: () => void }) {
   const [picked, setPicked] = useState<number | null>(null);
   const [bellOpen, setBellOpen] = useState(false);
   const [sound, setSound] = useState(true);
-  const [full, setFull] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const seen = useRef<Set<string> | null>(null);
 
@@ -61,12 +60,6 @@ export function CounterScreen({ onSignedOut }: { onSignedOut: () => void }) {
     const id = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(id);
   }, [toast]);
-
-  useEffect(() => {
-    const onFs = () => setFull(Boolean(document.fullscreenElement));
-    document.addEventListener("fullscreenchange", onFs);
-    return () => document.removeEventListener("fullscreenchange", onFs);
-  }, []);
 
   const post = useCallback(
     async (payload: Record<string, unknown>, done?: string) => {
@@ -116,56 +109,7 @@ export function CounterScreen({ onSignedOut }: { onSignedOut: () => void }) {
 
   return (
     <div className="flex h-dvh overflow-hidden bg-[radial-gradient(1200px_640px_at_42%_45%,#fff_0%,var(--color-backdrop)_72%)] text-ink">
-      {/* ---------- sidebar ---------- */}
-      <aside className="relative flex w-[190px] shrink-0 flex-col overflow-hidden rounded-r-[28px] bg-gradient-to-b from-[#262626] to-ink px-3.5 pt-8 pb-5 text-white">
-        <span aria-hidden="true" className="absolute bottom-40 -left-10 size-56 rounded-full bg-white/[.04]" />
-        <div className="mb-10 text-center">
-          <svg className="mx-auto mb-2 size-[52px] text-[#9fd35a]" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
-            <path d="M6 34h36" />
-            <path d="M10 34a14 14 0 0 1 28 0" />
-            <path d="M24 14v-4M21 10h6" />
-          </svg>
-          <b className="block text-[19px] leading-tight font-extrabold tracking-tight">{RESTAURANT.name}</b>
-          <small className="text-[11px] font-semibold text-white/55">Counter</small>
-        </div>
-        <nav className="flex flex-col gap-1.5 text-[14px] font-semibold">
-          <span className="flex h-[46px] items-center gap-3.5 rounded-[14px] bg-gradient-to-r from-leaf-500 to-leaf-500/60 px-4 font-bold shadow-[0_8px_20px_rgb(0_0_0/0.18)]">
-            <LayoutDashboard className="size-5" /> Dashboard
-          </span>
-          <Link href="/kitchen" className="flex h-[46px] items-center gap-3.5 rounded-[14px] px-4 text-white/80 hover:bg-white/10">
-            <ChefHat className="size-5" /> Kitchen
-            {v.kitchen.new > 0 && <span className="ml-auto rounded-full bg-spice px-2 text-[10.5px] font-extrabold">{v.kitchen.new}</span>}
-          </Link>
-          <a href="/table/1" target="_blank" rel="noreferrer" className="flex h-[46px] items-center gap-3.5 rounded-[14px] px-4 text-white/80 hover:bg-white/10">
-            <Smartphone className="size-5" /> Guest menu
-          </a>
-        </nav>
-        <div className="relative mt-auto rounded-[20px] border border-white/10 bg-white/[.08] p-4 text-center">
-          <b className="block text-[13.5px] font-extrabold">Signed in as staff</b>
-          <small className="mt-0.5 mb-3 block text-[11px] font-semibold text-white/60">Same PIN as the kitchen</small>
-          <div className="flex justify-center gap-2">
-            <button
-              type="button"
-              title={full ? "Exit full screen" : "Full screen"}
-              aria-label={full ? "Exit full screen" : "Full screen"}
-              onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}
-              className="grid size-9 place-items-center rounded-full bg-white/10 hover:bg-white/20"
-            >
-              {full ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                await fetch("/api/staff", { method: "DELETE" });
-                onSignedOut();
-              }}
-              className="flex h-9 items-center gap-1.5 rounded-full bg-leaf-500 px-3 text-[11.5px] font-bold whitespace-nowrap hover:bg-leaf-600"
-            >
-              <LogOut className="size-3.5" /> Sign out
-            </button>
-          </div>
-        </div>
-      </aside>
+      <CounterSidebar active="dashboard" kitchenNew={v.kitchen.new} onSignedOut={onSignedOut} />
 
       {/* ---------- main ---------- */}
       <main className="flex min-w-0 flex-1 flex-col gap-4 py-6 pr-6 pl-9">

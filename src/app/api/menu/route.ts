@@ -1,8 +1,8 @@
 import { connection } from "next/server";
-import { soldOutList } from "@/server/store";
+import { guestMenu } from "@/server/menu";
 
-/** Live menu availability for customers: which dishes are sold out right now. */
+/** The menu guests see (shown dishes only) plus what's sold out today. Phones re-check it every 15 s. */
 export async function GET() {
   await connection();
-  return Response.json({ now: Date.now(), soldOut: soldOutList() });
+  return Response.json(guestMenu());
 }

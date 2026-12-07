@@ -1,12 +1,13 @@
-import { attempt, bad, body, parseTable } from "@/server/http";
+import { attempt, bad, body } from "@/server/http";
+import { guestTable } from "@/server/tables";
 import { addRequest, viewTable } from "@/server/store";
 
 const KINDS = new Set(["waiter", "water", "plates", "cutlery", "tissues", "chutney", "clean"]);
 
 /** Call the waiter or ask for something: { kind }. Shows up on the staff dashboard (later). */
 export async function POST(req: Request, ctx: RouteContext<"/api/tables/[table]/requests">) {
-  const table = parseTable((await ctx.params).table);
-  if (!table) return bad("Unknown table", 404);
+  const table = guestTable(req, (await ctx.params).table);
+  if (table instanceof Response) return table;
   const { kind } = await body<{ kind?: string }>(req);
   if (!kind || !KINDS.has(kind)) return bad("Unknown request");
   return attempt(() => addRequest(table, kind)) ?? Response.json(viewTable(table));

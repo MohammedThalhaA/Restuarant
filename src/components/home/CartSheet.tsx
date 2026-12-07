@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { AnimatePresence, motion } from "motion/react";
 import { Minus, Plus, X } from "lucide-react";
-import { findItem } from "@/lib/menu";
+import type { MenuDish } from "@/lib/menu";
 import { GST_RATE, formatINR } from "@/lib/order";
 import type { Lines } from "@/lib/table-store";
 
@@ -11,6 +11,7 @@ interface Props {
   open: boolean;
   table: number;
   cart: Lines;
+  lookup: Map<string, MenuDish>;
   onClose: () => void;
   onAdd: (id: string) => void;
   onRemove: (id: string) => void;
@@ -21,9 +22,9 @@ interface Props {
   soldOut: Set<string>;
 }
 
-export function CartSheet({ open, table, cart, onClose, onAdd, onRemove, onPlace, placing, note, onNote, soldOut }: Props) {
+export function CartSheet({ open, table, cart, lookup, onClose, onAdd, onRemove, onPlace, placing, note, onNote, soldOut }: Props) {
   const lines = Object.entries(cart).flatMap(([id, qty]) => {
-    const item = findItem(id);
+    const item = lookup.get(id);
     return item ? [{ item, qty }] : [];
   });
   const subtotal = lines.reduce((s, l) => s + l.item.price * l.qty, 0);

@@ -1,6 +1,7 @@
-// The restaurant's menu. Until the admin panel exists this file is the menu;
-// later it will be loaded from the database. Photos are free Unsplash images
-// (allowed in next.config.ts) — replace them with the restaurant's own photos.
+// Menu types, plus the STARTING menu. On the first run the server copies SEED_MENU into
+// web/.data/state.json; after that the menu is edited on the counter (Counter → Menu) and
+// this list is no longer used. Photos are free Unsplash images (allowed in next.config.ts)
+// until the restaurant uploads its own.
 
 import { unsplash } from "./images";
 
@@ -14,9 +15,12 @@ export interface MenuItem {
   isVeg: boolean;
   /** 0–3 chillies */
   spice: number;
-  rating: number;
+  /** null for a new dish (shows "New") */
+  rating: number | null;
   image: string;
   bestseller?: boolean;
+  /** switched off on the counter: guests don't see it */
+  hidden?: boolean;
 }
 
 export interface Category {
@@ -24,8 +28,26 @@ export interface Category {
   name: string;
   /** pastel tint behind this category's photos */
   tint: string;
+  /** which kitchen station cooks it (defaults by category id) */
+  station?: import("./stations").StationId;
   items: MenuItem[];
 }
+
+/** A dish with its category's tint and id — what the guest screens look things up by. */
+export type MenuDish = MenuItem & { tint: string; categoryId: string };
+
+/** What GET /api/menu returns to the guest phones. */
+export interface MenuView {
+  now: number;
+  categories: Category[];
+  soldOut: string[];
+}
+
+export const indexMenu = (categories: Category[]) =>
+  new Map<string, MenuDish>(categories.flatMap((c) => c.items.map((i) => [i.id, { ...i, tint: c.tint, categoryId: c.id }] as const)));
+
+/** Pastel tints a new category can get. */
+export const TINTS = ["var(--color-butter)", "var(--color-peach)", "var(--color-mint)", "var(--color-blush)", "var(--color-sky)"];
 
 const PREP: Record<string, number> = {
   chaat: 6, starters: 14, biryani: 18, "south-indian": 10, mains: 15, breads: 7, drinks: 3, desserts: 3,
@@ -39,7 +61,7 @@ const cat = (c: Omit<Category, "items"> & { items: () => MenuItem[] }): Category
   return { ...c, items: c.items() };
 };
 
-export const MENU: Category[] = [
+export const SEED_MENU: Category[] = [
   cat({
     id: "chaat", name: "Chaat", tint: "var(--color-butter)",
     items: () => [
@@ -114,11 +136,3 @@ export const MENU: Category[] = [
     ],
   }),
 ];
-
-const BY_ID = new Map(MENU.flatMap((c) => c.items.map((i) => [i.id, { ...i, tint: c.tint, categoryId: c.id }] as const)));
-
-export function findItem(id: string) {
-  return BY_ID.get(id);
-}
-
-export const ALL_ITEMS = [...BY_ID.values()];

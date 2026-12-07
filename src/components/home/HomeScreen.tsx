@@ -6,7 +6,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, BellRing, Search, ShoppingBag, UtensilsCrossed, X } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
 import { HERO_PATH, VIEW_H, VIEW_W, pctY } from "@/components/orders/geometry";
-import { ALL_ITEMS, MENU, findItem } from "@/lib/menu";
+import { indexMenu, type MenuView } from "@/lib/menu";
 import { GST_RATE, formatINR } from "@/lib/order";
 import { countOf, useTable } from "@/lib/table-store";
 import { useLive } from "@/lib/use-live";
@@ -14,7 +14,7 @@ import { CartSheet } from "./CartSheet";
 import { CategoryArc } from "./CategoryArc";
 import { DishCard } from "./DishCard";
 
-export function HomeScreen({ table }: { table: number }) {
+export function HomeScreen({ table, initialMenu }: { table: number; initialMenu: MenuView }) {
   const router = useRouter();
   const store = useTable(table);
   const [selected, setSelected] = useState(0);
@@ -25,21 +25,26 @@ export function HomeScreen({ table }: { table: number }) {
   const [toast, setToast] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
-  // dishes the kitchen switched off (checked every 15 s)
-  const availability = useLive<{ now: number; soldOut: string[] }>("/api/menu", 15_000);
-  const soldOut = useMemo(() => new Set(availability.data?.soldOut ?? []), [availability.data]);
+  // the live menu: edits from the counter and dishes the kitchen switched off (checked every 15 s)
+  const live = useLive<MenuView>("/api/menu", 15_000);
+  const menu = live.data ?? initialMenu;
+  const categories = menu.categories;
+  const lookup = useMemo(() => indexMenu(categories), [categories]);
+  const soldOut = useMemo(() => new Set(menu.soldOut), [menu.soldOut]);
 
-  const category = MENU[selected];
+  const category = categories[Math.min(selected, categories.length - 1)] ?? null;
   const q = query.trim().toLowerCase();
   const dishes = useMemo(() => {
     const base = q
-      ? ALL_ITEMS.filter((i) => `${i.name} ${i.note}`.toLowerCase().includes(q))
-      : category.items.map((i) => ({ ...i, tint: category.tint }));
+      ? [...lookup.values()].filter((i) => `${i.name} ${i.note}`.toLowerCase().includes(q))
+      : (category?.items ?? []).map((i) => ({ ...i, tint: category!.tint }));
     return vegOnly ? base.filter((i) => i.isVeg) : base;
-  }, [q, category, vegOnly]);
+  }, [q, category, vegOnly, lookup]);
 
-  const cartCount = countOf(store.cart);
-  const cartTotal = Object.entries(store.cart).reduce((s, [id, n]) => s + (findItem(id)?.price ?? 0) * n, 0);
+  // dishes taken off the menu drop out of the cart
+  const cart = useMemo(() => Object.fromEntries(Object.entries(store.cart).filter(([id]) => lookup.has(id))), [store.cart, lookup]);
+  const cartCount = countOf(cart);
+  const cartTotal = Object.entries(cart).reduce((s, [id, n]) => s + (lookup.get(id)?.price ?? 0) * n, 0);
 
   useEffect(() => {
     if (!toast) return;
@@ -59,7 +64,7 @@ export function HomeScreen({ table }: { table: number }) {
       const res = await fetch(`/api/tables/${table}/orders`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ lines: store.cart, note, by: localStorage.getItem("abc-player-name") ?? undefined }),
+        body: JSON.stringify({ lines: cart, note, by: localStorage.getItem("abc-player-name") ?? undefined }),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "Couldn't place the order");
       store.clearCart();
@@ -97,14 +102,14 @@ export function HomeScreen({ table }: { table: number }) {
             </g>
           </svg>
 
-          <CategoryArc
-            categories={MENU}
-            selected={selected}
+          {categories.length > 0 && <CategoryArc
+            categories={categories}
+            selected={Math.min(selected, categories.length - 1)}
             onSelect={(i) => {
               setSelected(i);
               setQuery("");
             }}
-          />
+          />}
 
           {/* top bar */}
           <div className="pointer-events-none absolute inset-x-4 top-4 grid grid-cols-[1fr_auto_1fr] items-center gap-2 min-[380px]:inset-x-5">
@@ -179,13 +184,13 @@ export function HomeScreen({ table }: { table: number }) {
             <div className="min-w-0">
               <AnimatePresence mode="popLayout" initial={false}>
                 <motion.h2
-                  key={q ? `q-${q}` : category.id}
+                  key={q ? `q-${q}` : (category?.id ?? "none")}
                   initial={{ y: 10, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }}
                   exit={{ y: -10, opacity: 0 }}
                   className="truncate text-[22px] font-extrabold tracking-tight"
                 >
-                  {q ? `Results for “${query.trim()}”` : category.name}
+                  {q ? `Results for “${query.trim()}”` : (category?.name ?? "Menu")}
                 </motion.h2>
               </AnimatePresence>
               <p className="text-[12px] font-medium text-muted">
@@ -224,7 +229,9 @@ export function HomeScreen({ table }: { table: number }) {
             </AnimatePresence>
           </ul>
           {dishes.length === 0 && (
-            <p className="rounded-[26px] bg-surface py-10 text-center text-[13px] text-muted">No dishes match — try another word.</p>
+            <p className="rounded-[26px] bg-surface py-10 text-center text-[13px] text-muted">
+              {categories.length === 0 ? "The menu is being updated — ask a waiter." : "No dishes match — try another word."}
+            </p>
           )}
         </section>
       </main>
@@ -280,7 +287,8 @@ export function HomeScreen({ table }: { table: number }) {
       <CartSheet
         open={cartOpen}
         table={table}
-        cart={store.cart}
+        cart={cart}
+        lookup={lookup}
         onClose={() => setCartOpen(false)}
         onAdd={store.add}
         onRemove={store.remove}

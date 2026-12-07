@@ -1,8 +1,9 @@
-import { attempt, bad, parseTable } from "@/server/http";
+import { attempt } from "@/server/http";
+import { guestTable } from "@/server/tables";
 import { requestBill, viewTable } from "@/server/store";
 
-export async function POST(_req: Request, ctx: RouteContext<"/api/tables/[table]/bill">) {
-  const table = parseTable((await ctx.params).table);
-  if (!table) return bad("Unknown table", 404);
+export async function POST(req: Request, ctx: RouteContext<"/api/tables/[table]/bill">) {
+  const table = guestTable(req, (await ctx.params).table);
+  if (table instanceof Response) return table;
   return attempt(() => requestBill(table)) ?? Response.json(viewTable(table));
 }

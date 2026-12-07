@@ -13,6 +13,9 @@ export function isStaff(req: Request) {
   return raw.split(/;\s*/).some((c) => c === `${COOKIE}=${token()}`);
 }
 
+/** Is this cookie value a valid staff sign-in? */
+export const isStaffToken = (value: string | undefined) => value === token();
+
 export const staffCookie = (maxAgeDays = 7) =>
   `${COOKIE}=${token()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeDays * 86400}`;
 

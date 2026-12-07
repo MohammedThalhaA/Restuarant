@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 
-// Each table's QR code opens /table/<number>. Visiting the bare site goes to Table 5's menu for now.
+// Guests arrive through their table's QR code (/t/<table>-<code>). The bare site explains that.
 export default function Home() {
-  redirect("/table/5");
+  redirect("/scan");
 }

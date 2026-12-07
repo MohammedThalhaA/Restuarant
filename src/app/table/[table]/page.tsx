@@ -1,7 +1,9 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { connection } from "next/server";
 import { HomeScreen } from "@/components/home/HomeScreen";
+import { guestMenu } from "@/server/menu";
 
 export const metadata: Metadata = {
   title: "Menu · ABC Restaurant",
@@ -10,13 +12,17 @@ export const metadata: Metadata = {
 export default function TableHomePage({ params }: PageProps<"/table/[table]">) {
   return (
     <Suspense fallback={<HomeSkeleton />}>
-      {params.then(({ table }) => {
-        const n = Number(table);
-        if (!Number.isInteger(n) || n < 1 || n > 999) notFound();
-        return <HomeScreen table={n} />;
-      })}
+      <Menu params={params} />
     </Suspense>
   );
+}
+
+/** The live menu is read on every visit, so counter edits show up straight away. */
+async function Menu({ params }: { params: PageProps<"/table/[table]">["params"] }) {
+  const n = Number((await params).table);
+  if (!Number.isInteger(n) || n < 1 || n > 999) notFound();
+  await connection();
+  return <HomeScreen table={n} initialMenu={guestMenu()} />;
 }
 
 function HomeSkeleton() {

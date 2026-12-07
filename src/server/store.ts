@@ -10,11 +10,10 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { ALL_ITEMS, findItem } from "@/lib/menu";
 import type { ItemStatus } from "@/lib/order";
 import type { CounterOrder, CounterTable, CounterView, FloorStatus, KitchenTicket, KitchenView, LiveRound, PayMethod, TableView } from "@/lib/api-types";
 import { FLOOR_TABLES } from "@/lib/floor";
-import { stationOf } from "@/lib/stations";
+import { findDish, isOrderable, menuDishes, seedMenu, stationFor, type StoredCategory } from "./menu";
 
 const MIN = 60_000;
 /** Until the kitchen starts an order, customers see this much waiting time added to the dish's prep time. */
@@ -58,10 +57,26 @@ interface StoredTable {
   requests: { kind: string; at: number; doneAt?: number | null }[];
 }
 
+/** A table the restaurant has, with the secret code printed in its QR. */
+export interface TableConfig {
+  table: number;
+  seats: number;
+  code: string;
+  codeAt: number;
+  printedAt: number | null;
+  /** QR scans today */
+  scans: { day: string; count: number };
+}
+
 interface State {
   tables: Record<string, StoredTable>;
   history: (StoredTable & { table: number; cleanedAt?: number })[];
   soldOut: string[];
+  tableConfig: TableConfig[];
+  /** address printed in every QR; null = whatever address the counter is opened on */
+  settings: { baseUrl: string | null };
+  /** the live menu (edited on the counter's Menu page) */
+  menu: StoredCategory[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -79,10 +94,34 @@ export function state(): State {
     } catch {
       /* first run */
     }
-    g.__abcState = { tables: loaded.tables ?? {}, history: loaded.history ?? [], soldOut: loaded.soldOut ?? [] };
+    g.__abcState = {
+      tables: loaded.tables ?? {},
+      history: loaded.history ?? [],
+      soldOut: loaded.soldOut ?? [],
+      // first run: the tables on the floor picture, each with a fresh secret code
+      tableConfig: loaded.tableConfig ?? FLOOR_TABLES.map((f) => newTableConfig(f.table, f.seats)),
+      settings: loaded.settings ?? { baseUrl: null },
+      // first run: copy the starting menu from src/lib/menu.ts
+      menu: loaded.menu ?? seedMenu(),
+    };
+    // keep new secret codes (and the copied menu) on disk straight away, so a restart can't change them
+    if (!loaded.tableConfig || !loaded.menu) save();
   }
   return g.__abcState;
 }
+
+const CODE_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"; // no 0/o, 1/l/i look-alikes
+export function newCode() {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => CODE_CHARS[b % CODE_CHARS.length]).join("");
+}
+
+export function newTableConfig(table: number, seats: number): TableConfig {
+  return { table, seats, code: newCode(), codeAt: Date.now(), printedAt: null, scans: { day: "", count: 0 } };
+}
+
+export const tableConfigs = () => [...state().tableConfig].sort((a, b) => a.table - b.table);
 
 export function save() {
   clearTimeout(g.__abcSaveTimer);
@@ -146,7 +185,7 @@ export function viewTable(table: number, now = Date.now()): TableView {
       placedAt: r.placedAt,
       by: r.by,
       items: r.items.flatMap((it) => {
-        const m = findItem(it.menuId);
+        const m = findDish(it.menuId);
         if (!m) return [];
         const readyAt = it.doneAt ?? cookAt + it.prep * MIN;
         const servedAt = r.pickedAt ?? readyAt + EXPECTED_SERVE_MS;
@@ -170,9 +209,10 @@ export function placeOrder(table: number, lines: Record<string, number>, by?: st
   const soldOut = new Set(state().soldOut);
   const items: StoredItem[] = [];
   for (const [menuId, raw] of Object.entries(lines)) {
-    const m = findItem(menuId);
+    const m = findDish(menuId);
     const qty = Math.floor(Number(raw));
     if (!m || !Number.isFinite(qty) || qty < 1 || qty > 50) continue;
+    if (!isOrderable(menuId)) throw new Error(`Sorry — ${m.name} is no longer on the menu. Remove it from your cart.`);
     if (soldOut.has(menuId)) throw new Error(`Sorry — ${m.name} just sold out. Remove it from your cart.`);
     items.push({ id: randomUUID(), menuId, qty, price: m.price, prep: m.prep, doneAt: null });
   }
@@ -228,7 +268,7 @@ export function rate(table: number, stars: number, comment: string) {
 export const soldOutList = () => [...state().soldOut];
 
 export function setAvailable(menuId: string, available: boolean) {
-  if (!findItem(menuId)) throw new Error("Unknown dish");
+  if (!menuDishes().some((d) => d.id === menuId)) throw new Error("Unknown dish");
   const s = state();
   s.soldOut = available ? s.soldOut.filter((id) => id !== menuId) : [...new Set([...s.soldOut, menuId])];
   save();
@@ -319,8 +359,8 @@ export function viewKitchen(now = Date.now()): KitchenView {
       targetMs: target,
       status: r.readyAt ? "ready" : r.acceptedAt ? "cooking" : "new",
       items: r.items.flatMap((it) => {
-        const m = findItem(it.menuId);
-        return m ? [{ id: it.id, menuId: it.menuId, name: m.name, qty: it.qty, isVeg: m.isVeg, station: stationOf(m.categoryId), doneAt: it.doneAt ?? null }] : [];
+        const m = findDish(it.menuId);
+        return m ? [{ id: it.id, menuId: it.menuId, name: m.name, qty: it.qty, isVeg: m.isVeg, station: stationFor(m.categoryId), doneAt: it.doneAt ?? null }] : [];
       }),
     });
   }
@@ -332,7 +372,7 @@ export function viewKitchen(now = Date.now()): KitchenView {
     servedToday,
     avgCookMs: cookTimes.length ? cookTimes.reduce((a, b) => a + b, 0) / cookTimes.length : null,
     soldOut: soldOutList(),
-    menu: ALL_ITEMS.map((m) => ({ id: m.id, name: m.name, station: stationOf(m.categoryId) })),
+    menu: menuDishes().map((m) => ({ id: m.id, name: m.name, station: stationFor(m.categoryId) })),
   };
 }
 
@@ -355,7 +395,7 @@ function counterTable(table: number, t: StoredTable | undefined, now: number): C
   let items = 0;
   for (const r of t?.rounds ?? []) {
     for (const it of r.items) {
-      const m = findItem(it.menuId);
+      const m = findDish(it.menuId);
       const name = m?.name ?? "Dish";
       const key = `${it.menuId}@${it.price}`;
       const line = lines.get(key) ?? { name, qty: 0, price: it.price };
@@ -404,7 +444,7 @@ function counterTable(table: number, t: StoredTable | undefined, now: number): C
 
 export function viewCounter(now = Date.now()): CounterView {
   const s = state();
-  const numbers = new Set<number>(FLOOR_TABLES.map((f) => f.table));
+  const numbers = new Set<number>(s.tableConfig.map((c) => c.table));
   for (const [n, t] of Object.entries(s.tables)) if (t.rounds.length) numbers.add(Number(n));
   for (const n of seen().keys()) numbers.add(n);
   const tables = [...numbers].sort((a, b) => a - b).map((n) => counterTable(n, s.tables[n], now));
@@ -429,7 +469,7 @@ export function viewCounter(now = Date.now()): CounterView {
     .sort((a, b) => b.r.placedAt - a.r.placedAt)
     .slice(0, 8)
     .flatMap(({ table, r }) => {
-      const first = findItem(r.items[0]?.menuId ?? "");
+      const first = findDish(r.items[0]?.menuId ?? "");
       if (!first) return [];
       return [{
         roundId: r.id, table, placedAt: r.placedAt, name: first.name, qty: r.items[0].qty,

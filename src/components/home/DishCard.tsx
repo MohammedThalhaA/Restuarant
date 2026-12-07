@@ -29,8 +29,14 @@ export function DishCard({ item, tint, qty, onAdd, onRemove, priority, soldOut }
       <div className="relative aspect-[4/3] overflow-hidden rounded-[20px]" style={{ background: tint }}>
         <Image src={item.image} alt={item.name} fill sizes="(max-width: 440px) 45vw, 200px" className="object-cover" priority={priority} />
         <span className="absolute top-2 left-2 flex items-center gap-0.5 rounded-full bg-white/90 px-2 py-0.5 text-[10.5px] font-bold backdrop-blur">
-          <Star className="size-3 fill-amber-400 text-amber-400" />
-          {item.rating}
+          {item.rating ? (
+            <>
+              <Star className="size-3 fill-amber-400 text-amber-400" />
+              {item.rating}
+            </>
+          ) : (
+            <span className="text-leaf-600">New</span>
+          )}
         </span>
         {soldOut && (
           <span className="absolute inset-x-0 bottom-0 bg-ink/80 py-1.5 text-center text-[11px] font-bold tracking-wide text-white uppercase">Sold out today</span>
