@@ -37,7 +37,7 @@ function pool() {
     connectionString,
     max: 5,
     idleTimeoutMillis: 10_000,
-    connectionTimeoutMillis: 15_000,
+    connectionTimeoutMillis: 10_000,
     ...(schema ? { options: `-c search_path=${schema}` } : {}),
   });
   g.__abcPool.on("error", (e) => console.error("Postgres pool error", e));
@@ -46,14 +46,33 @@ function pool() {
 
 export async function query<R extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values?: unknown[]) {
   await ready();
-  return pool().query<R>(text, values);
+  const c = await connect();
+  try {
+    return await c.query<R>(text, values);
+  } finally {
+    c.release();
+  }
+}
+
+/**
+ * A connection from the pool. A free Neon database sleeps when idle and the first
+ * connection while it wakes up can fail or hang — so one failed attempt is retried.
+ */
+async function connect() {
+  try {
+    return await pool().connect();
+  } catch (e) {
+    console.warn("Postgres connect failed, retrying once:", e instanceof Error ? e.message : e);
+    await new Promise((r) => setTimeout(r, 300));
+    return pool().connect();
+  }
 }
 
 /** Creates the tables (once per server start) and fills a brand-new database with the starting menu and tables. */
 function ready() {
   g.__abcReady ??= (async () => {
     const schema = process.env.DATABASE_SCHEMA;
-    const c = await pool().connect();
+    const c = await connect();
     try {
       // under the lock, so two servers starting at once don't both create tables / seed
       await c.query(`BEGIN; SELECT pg_advisory_xact_lock(${LOCK_ID})`);
@@ -137,7 +156,7 @@ export async function withStore<T>(scope: Scope, fn: () => T | Promise<T>): Prom
   await connection(); // request-time only: never baked into a prerendered page
   await ready();
   const now = Date.now();
-  const client = await pool().connect();
+  const client = await connect();
   let open = false;
   try {
     const load = loadSql(scope, now);
