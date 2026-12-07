@@ -1,6 +1,7 @@
 // Shapes the server sends to the customer screens (safe to import on the client).
 
 import type { ItemStatus } from "./order";
+import type { ShopReceiptSettings } from "./restaurant";
 
 export interface LiveItem {
   id: string;
@@ -41,6 +42,8 @@ export interface TableView {
   payment: { method: PayMethod; amount: number; mode: "test" } | null;
   rating: { stars: number; comment: string } | null;
   lastWaiterCallAt: number | null;
+  shop: ShopReceiptSettings;
+  customerName: string;
 }
 
 export interface RoomPlayer {
@@ -123,6 +126,8 @@ export type FloorStatus = "free" | "seated" | "ordered" | "cooking" | "ready" | 
 
 export interface CounterTable {
   table: number;
+  sessionId: string;
+  customerName: string;
   status: FloorStatus;
   /** when this table entered its current status (epoch ms) */
   since: number;
@@ -155,6 +160,7 @@ export interface CounterOrder {
 
 export interface CounterView {
   now: number;
+  shop: ShopReceiptSettings;
   tables: CounterTable[];
   recent: CounterOrder[];
   today: {

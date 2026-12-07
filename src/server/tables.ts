@@ -12,7 +12,7 @@ import { RESTAURANT } from "@/lib/restaurant";
 import { dayKey } from "./clock";
 import { bad, parseTable } from "./http";
 import { isStaffToken } from "./staff";
-import { newCode, newTableConfig, save, state, tableConfigs, viewCounter } from "./store";
+import { getTable, newCode, newTableConfig, save, state, tableConfigs, viewCounter } from "./store";
 
 export const TABLE_COOKIE = "abc_table";
 const PASS_HOURS = 12;
@@ -26,11 +26,19 @@ const today = () => dayKey();
 
 type CookieGetter = (name: string) => string | undefined;
 
-/** Does this phone hold a pass for this table? Staff devices may open any table. */
+/** Does this phone hold a pass for this table's active session? Staff devices may open any table. */
 export function canUseTable(get: CookieGetter, table: number) {
   if (isStaffToken(get("abc_staff"))) return true;
   const c = config(table);
-  return Boolean(c) && get(TABLE_COOKIE) === `${table}.${c!.code}`;
+  const sessionId = state().tables[table]?.sessionId;
+  return Boolean(c && sessionId) && get(TABLE_COOKIE) === `${table}.${c!.code}.${sessionId}`;
+}
+
+export function tablePassCookie(table: number) {
+  const c = config(table);
+  if (!c) return null;
+  const sessionId = getTable(table).sessionId;
+  return `${TABLE_COOKIE}=${encodeURIComponent(`${table}.${c.code}.${sessionId}`)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${PASS_HOURS * 3600}`;
 }
 
 export function cookieGetter(req: Request): CookieGetter {
@@ -63,7 +71,7 @@ export function scan(slug: string) {
   save();
   return {
     table,
-    cookie: `${TABLE_COOKIE}=${encodeURIComponent(`${table}.${c.code}`)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${PASS_HOURS * 3600}`,
+    cookie: tablePassCookie(table)!,
   };
 }
 

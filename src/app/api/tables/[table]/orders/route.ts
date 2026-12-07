@@ -1,5 +1,6 @@
 import { attempt, bad, body } from "@/server/http";
-import { guestTable } from "@/server/tables";
+import { isStaffToken } from "@/server/staff";
+import { cookieGetter, guestTable, tablePassCookie } from "@/server/tables";
 import { placeOrder, viewTable } from "@/server/store";
 import { route } from "@/server/db";
 
@@ -9,5 +10,12 @@ export const POST = route({}, async (req: Request, ctx: RouteContext<"/api/table
   if (table instanceof Response) return table;
   const { lines, by, note } = await body<{ lines?: Record<string, number>; by?: string; note?: string }>(req);
   if (!lines || typeof lines !== "object") return bad("Nothing to order");
-  return attempt(() => placeOrder(table, lines, typeof by === "string" ? by : undefined, typeof note === "string" ? note : undefined)) ?? Response.json(viewTable(table));
+  const err = attempt(() => placeOrder(table, lines, typeof by === "string" ? by : undefined, typeof note === "string" ? note : undefined));
+  if (err) return err;
+  const headers: HeadersInit = {};
+  if (!isStaffToken(cookieGetter(req)("abc_staff"))) {
+    const cookie = tablePassCookie(table);
+    if (cookie) headers["Set-Cookie"] = cookie;
+  }
+  return Response.json(viewTable(table), { headers });
 });

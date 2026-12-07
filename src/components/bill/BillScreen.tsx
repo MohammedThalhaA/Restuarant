@@ -3,13 +3,15 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, Banknote, CreditCard, FlaskConical, Loader2, Smartphone, Star } from "lucide-react";
+import { ArrowLeft, Banknote, CreditCard, Download, FlaskConical, Loader2, ReceiptText, Smartphone, Star } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
+import { ThermalBillPreview } from "@/components/ThermalBillPreview";
 import { ChefMascot } from "@/components/mascot/ChefMascot";
 import type { MascotState } from "@/components/mascot/mascot";
 import { ChefAvatar } from "@/components/orders/ChefAvatar";
 import type { PayMethod, TableView } from "@/lib/api-types";
 import { GST_RATE, formatINR } from "@/lib/order";
+import { buildThermalBillData, downloadThermalBillPng, type ThermalBillData } from "@/lib/thermal-bill";
 import { useLive } from "@/lib/use-live";
 
 const METHODS: { id: PayMethod; label: string; hint: string; Icon: typeof Smartphone }[] = [
@@ -69,7 +71,25 @@ export function BillScreen({ table, mascotClips }: { table: number; mascotClips:
         {!view ? (
           <div className="mt-6 h-64 animate-pulse rounded-[28px] bg-surface" />
         ) : view.paidAt && view.payment ? (
-          <PaidView table={table} view={view} mascotClips={mascotClips} onRate={(stars, comment) => live.post(`/api/tables/${table}/rating`, { stars, comment })} />
+          <PaidView
+            table={table}
+            view={view}
+            bill={buildThermalBillData({
+              shop: view.shop,
+              table,
+              sessionId: view.sessionId,
+              customerName: view.customerName,
+              lines,
+              subtotal,
+              gst,
+              total,
+              paidAt: view.paidAt,
+              payment: view.payment,
+              now: view.now,
+            })}
+            mascotClips={mascotClips}
+            onRate={(stars, comment) => live.post(`/api/tables/${table}/rating`, { stars, comment })}
+          />
         ) : lines.length === 0 ? (
           <section className="mt-6 rounded-[28px] bg-surface p-6 text-center">
             <p className="text-[18px] font-extrabold">Nothing to pay yet</p>
@@ -163,10 +183,11 @@ export function BillScreen({ table, mascotClips }: { table: number; mascotClips:
 }
 
 function PaidView({
-  table, view, mascotClips, onRate,
+  table, view, bill, mascotClips, onRate,
 }: {
   table: number;
   view: TableView;
+  bill: ThermalBillData;
   mascotClips: readonly MascotState[];
   onRate: (stars: number, comment: string) => Promise<unknown>;
 }) {
@@ -197,6 +218,23 @@ function PaidView({
       <p className="mt-1 text-[13px] text-muted">
         {formatINR(payment.amount)} via {payment.method.toUpperCase()} · <span className="font-semibold">test mode, no real charge</span>
       </p>
+
+      <div className="mt-5 space-y-3">
+        <button
+          type="button"
+          onClick={() => downloadThermalBillPng(bill)}
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-ink text-[14px] font-bold text-white shadow-soft active:scale-[0.99]"
+        >
+          <Download className="size-4" /> Download bill (PNG)
+        </button>
+
+        <div className="rounded-[28px] bg-surface p-3.5">
+          <div className="mb-2.5 flex items-center justify-center gap-1.5 text-[12px] font-bold text-ink/65">
+            <ReceiptText className="size-3.5" /> Your thermal receipt
+          </div>
+          <ThermalBillPreview bill={bill} />
+        </div>
+      </div>
 
       <div className="mt-6 rounded-[28px] bg-surface p-5">
         <AnimatePresence mode="wait" initial={false}>

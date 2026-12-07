@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Image from "next/image";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, Check, HandPlatter, ReceiptText, Sparkles, Users, UtensilsCrossed, Volume2, VolumeX, IndianRupee } from "lucide-react";
+import { Bell, Check, HandPlatter, ReceiptText, Settings, Sparkles, Users, UtensilsCrossed, Volume2, VolumeX, IndianRupee, X } from "lucide-react";
 import type { CounterOrder, CounterTable, CounterView, PayMethod } from "@/lib/api-types";
 import { chime } from "@/lib/chime";
 import { FLOOR_TABLES, floorTable } from "@/lib/floor";
-import { RESTAURANT } from "@/lib/restaurant";
+import type { ShopReceiptSettings } from "@/lib/restaurant";
 import { useLive, useServerNow } from "@/lib/use-live";
 import { Floor } from "./Floor";
 import { LiveSales } from "./LiveSales";
@@ -32,6 +32,7 @@ export function CounterScreen() {
   const v = live.data;
   const [picked, setPicked] = useState<number | null>(null);
   const [bellOpen, setBellOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [sound, setSound] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const seen = useRef<Set<string> | null>(null);
@@ -114,7 +115,7 @@ export function CounterScreen() {
           <div className="rise min-w-0">
             <h1 className="text-[25px] leading-tight font-extrabold tracking-tight">{greeting(new Date(now))}!</h1>
             <p className="mt-1 truncate text-[13.5px] font-medium text-muted">
-              Here&apos;s what&apos;s happening at {RESTAURANT.name} · {timeFmt.format(new Date(now))}
+              Here&apos;s what&apos;s happening at {v.shop.name} · {timeFmt.format(new Date(now))}
             </p>
           </div>
           <div className="ml-auto flex gap-3 2xl:gap-4">
@@ -122,7 +123,16 @@ export function CounterScreen() {
             <Kpi i={2} icon={<Users className="size-6" />} label="Tables paid" value={<CountUp value={v.today.tablesServed} />} sub={v.today.avgBill ? `avg ${rupees(v.today.avgBill)}` : undefined} />
             <Kpi i={3} icon={<IndianRupee className="size-6" />} label="Today's sales" value={<CountUp value={v.today.sales} format={rupees} />} sub="test mode" />
           </div>
-          <div className="rise relative mt-4" style={{ "--i": 4 } as CSSProperties}>
+          <div className="rise relative mt-4 flex items-center gap-2.5" style={{ "--i": 4 } as CSSProperties}>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              title="Shop & Bill Settings"
+              aria-label="Shop and bill settings"
+              className="grid size-[52px] place-items-center rounded-full bg-white text-ink shadow-soft hover:shadow-lift"
+            >
+              <Settings className="size-[21px]" />
+            </button>
             <button
               type="button"
               onClick={() => setBellOpen((o) => !o)}
@@ -178,9 +188,22 @@ export function CounterScreen() {
               })}
             </div>
           </div>
-          <SettleCard t={shown} now={now} onPay={pay} onCleaned={cleaned} />
+          <SettleCard t={shown} shop={v.shop} now={now} onPay={pay} onCleaned={cleaned} />
         </section>
       </main>
+
+      <AnimatePresence>
+        {settingsOpen && (
+          <ShopSettingsModal
+            initial={v.shop}
+            onClose={() => setSettingsOpen(false)}
+            onSave={async (receipt) => {
+              await post({ action: "save-receipt", receipt }, "Shop & bill settings saved");
+              setSettingsOpen(false);
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {toast && (
@@ -349,5 +372,138 @@ function TableTile({ t, active, onClick }: { t: CounterTable; active: boolean; o
         {t.status === "bill" ? rupees(t.total) : s.short}
       </small>
     </button>
+  );
+}
+
+function ShopSettingsModal({
+  initial,
+  onClose,
+  onSave,
+}: {
+  initial: ShopReceiptSettings;
+  onClose: () => void;
+  onSave: (receipt: ShopReceiptSettings) => Promise<void>;
+}) {
+  const [form, setForm] = useState<ShopReceiptSettings>(initial);
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await onSave(form);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <motion.form
+        initial={{ scale: 0.96, y: 8 }}
+        animate={{ scale: 1, y: 0 }}
+        exit={{ scale: 0.96, y: 8 }}
+        onSubmit={(e) => void submit(e)}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[440px] overflow-hidden rounded-3xl bg-white shadow-lift"
+      >
+        <div className="flex items-center justify-between border-b border-line px-6 py-4">
+          <div>
+            <h2 className="text-[17px] font-extrabold">Shop &amp; Thermal Bill Settings</h2>
+            <p className="text-[12px] font-medium text-muted">Customize the header details printed on every receipt</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-full bg-surface text-ink hover:bg-line">
+            <X className="size-4" />
+          </button>
+        </div>
+
+        <div className="space-y-3.5 p-6 text-[13px]">
+          <label className="block">
+            <span className="mb-1 block font-bold text-ink/80">Shop / Restaurant Name</span>
+            <input
+              type="text"
+              required
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="e.g. ABC Restaurant"
+              className="h-10 w-full rounded-xl border border-line bg-surface px-3 font-semibold outline-none focus:border-ink focus:bg-white"
+            />
+          </label>
+
+          <label className="block">
+            <span className="mb-1 block font-bold text-ink/80">Tagline</span>
+            <input
+              type="text"
+              value={form.tagline}
+              onChange={(e) => setForm({ ...form, tagline: e.target.value })}
+              placeholder="GOOD FOOD. GREAT MEMORIES."
+              className="h-10 w-full rounded-xl border border-line bg-surface px-3 font-semibold outline-none focus:border-ink focus:bg-white"
+            />
+          </label>
+
+          <label className="block">
+            <span className="mb-1 block font-bold text-ink/80">Address (multi-line supported)</span>
+            <textarea
+              rows={2}
+              value={form.address}
+              onChange={(e) => setForm({ ...form, address: e.target.value })}
+              placeholder={"123 Main Street\nChennai, Tamil Nadu 600001"}
+              className="w-full resize-none rounded-xl border border-line bg-surface p-3 font-semibold outline-none focus:border-ink focus:bg-white"
+            />
+          </label>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="mb-1 block font-bold text-ink/80">Phone Number</span>
+              <input
+                type="text"
+                value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                placeholder="044-4567-8910"
+                className="h-10 w-full rounded-xl border border-line bg-surface px-3 font-semibold outline-none focus:border-ink focus:bg-white"
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block font-bold text-ink/80">Bill No. Prefix</span>
+              <input
+                type="text"
+                maxLength={10}
+                value={form.billPrefix}
+                onChange={(e) => setForm({ ...form, billPrefix: e.target.value.toUpperCase() })}
+                placeholder="ABC"
+                className="h-10 w-full rounded-xl border border-line bg-surface px-3 font-semibold uppercase outline-none focus:border-ink focus:bg-white"
+              />
+            </label>
+          </div>
+
+          <label className="block">
+            <span className="mb-1 block font-bold text-ink/80">GSTIN (optional)</span>
+            <input
+              type="text"
+              value={form.gstin}
+              onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })}
+              placeholder="29ABCDE1234F1Z5"
+              className="h-10 w-full rounded-xl border border-line bg-surface px-3 font-semibold uppercase outline-none focus:border-ink focus:bg-white"
+            />
+          </label>
+        </div>
+
+        <div className="flex gap-2 border-t border-line bg-surface px-6 py-4">
+          <button type="button" onClick={onClose} className="h-11 flex-1 rounded-xl border border-line bg-white text-[13.5px] font-bold text-ink hover:bg-line">
+            Cancel
+          </button>
+          <button type="submit" disabled={saving} className="h-11 flex-1 rounded-xl bg-ink text-[13.5px] font-extrabold text-white hover:bg-ink-soft disabled:opacity-60">
+            {saving ? "Saving…" : "Save Settings"}
+          </button>
+        </div>
+      </motion.form>
+    </motion.div>
   );
 }

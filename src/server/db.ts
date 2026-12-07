@@ -145,7 +145,7 @@ const emptyState = (): State => ({
   history: [],
   soldOut: [],
   tableConfig: [],
-  settings: { baseUrl: null },
+  settings: { baseUrl: null, receipt: null },
   menu: [],
   seen: {},
   games: null,
@@ -238,7 +238,10 @@ function toState(results: pg.QueryResult[], scope: Scope, now: number): State {
   const rows = Object.fromEntries(LOAD_NAMES.map((n, i) => [n, selects[offset + i].rows as any[]])) as Record<(typeof LOAD_NAMES)[number], any[]>;
   const s = emptyState();
 
-  for (const r of rows.settings) if (r.key === "base_url") s.settings.baseUrl = r.value ?? null;
+  for (const r of rows.settings) {
+    if (r.key === "base_url") s.settings.baseUrl = r.value ?? null;
+    if (r.key === "receipt" && r.value && typeof r.value === "object") s.settings.receipt = r.value;
+  }
 
   s.tableConfig = rows.tables.map((r) => ({
     table: r.table_no,
@@ -353,6 +356,7 @@ function rowsOf(s: State, now: number): TableRows[] {
   const map = <T>(list: T[], key: (x: T) => string, row: (x: T) => Row): Rows => new Map(list.map((x) => [key(x), row(x)]));
 
   const settings = new Map<string, Row>([["base_url", { key: "base_url", value: JSON.stringify(s.settings.baseUrl) }]]);
+  if (s.settings.receipt) settings.set("receipt", { key: "receipt", value: JSON.stringify(s.settings.receipt) });
   const tables = map(s.tableConfig, (c) => String(c.table), (c) => ({
     table_no: c.table,
     seats: c.seats,

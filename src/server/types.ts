@@ -3,6 +3,7 @@
 // changed rows are written back.
 
 import type { PayMethod } from "@/lib/api-types";
+import type { ShopReceiptSettings } from "@/lib/restaurant";
 import type { Board, GameKind } from "@/lib/games-rules";
 import type { Category, MenuItem } from "@/lib/menu";
 
@@ -107,7 +108,7 @@ export interface State {
   soldOut: string[];
   tableConfig: TableConfig[];
   /** address printed in every QR; null = whatever address the counter is opened on */
-  settings: { baseUrl: string | null };
+  settings: { baseUrl: string | null; receipt: Partial<ShopReceiptSettings> | null };
   /** the live menu (edited on the counter's Menu page) */
   menu: StoredCategory[];
   /** table → last time a guest phone had its menu open */

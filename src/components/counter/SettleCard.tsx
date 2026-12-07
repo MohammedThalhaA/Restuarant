@@ -2,10 +2,12 @@
 
 import { motion } from "motion/react";
 import { useState } from "react";
-import { Check, Loader2, Printer, Sparkles } from "lucide-react";
+import { Check, Download, Loader2, Printer, ReceiptText, Sparkles, X } from "lucide-react";
+import { ThermalBillPreview } from "@/components/ThermalBillPreview";
 import type { CounterTable, PayMethod } from "@/lib/api-types";
 import { formatINR } from "@/lib/order";
-import { RESTAURANT } from "@/lib/restaurant";
+import type { ShopReceiptSettings } from "@/lib/restaurant";
+import { buildThermalBillData, downloadThermalBillPng, printThermalBill, type ThermalBillData } from "@/lib/thermal-bill";
 import { STATUS, ago, rupees } from "./status";
 
 const METHODS: { id: PayMethod; label: string }[] = [
@@ -15,14 +17,16 @@ const METHODS: { id: PayMethod; label: string }[] = [
 ];
 
 /** Bill for the picked table: collect the payment (test mode), then free the table once it's wiped. */
-export function SettleCard({ t, now, onPay, onCleaned }: {
+export function SettleCard({ t, shop, now, onPay, onCleaned }: {
   t: CounterTable | null;
+  shop: ShopReceiptSettings;
   now: number;
   onPay: (table: number, method: PayMethod) => Promise<void>;
   onCleaned: (table: number) => Promise<void>;
 }) {
   const [method, setMethod] = useState<PayMethod>("upi");
   const [busy, setBusy] = useState(false);
+  const [billOpen, setBillOpen] = useState(false);
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -48,7 +52,29 @@ export function SettleCard({ t, now, onPay, onCleaned }: {
   }
 
   const paid = Boolean(t.paidAt);
+  const bill = buildThermalBillData({
+    shop,
+    table: t.table,
+    sessionId: t.sessionId,
+    customerName: t.customerName,
+    lines: t.lines,
+    subtotal: t.subtotal,
+    gst: t.gst,
+    total: t.total,
+    paidAt: t.paidAt,
+    payment: t.payment,
+    now,
+  });
+
+  const collectAndShowBill = async () => {
+    await run(async () => {
+      await onPay(t.table, method);
+      setBillOpen(true);
+    });
+  };
+
   return (
+    <>
     <div className={shell}>
       {circle}
       <div key={`${t.table}-${paid}`} className="relative flex animate-[rise_.45s_backwards] items-center gap-3">
@@ -67,12 +93,20 @@ export function SettleCard({ t, now, onPay, onCleaned }: {
         </div>
       </div>
 
-      <div className="relative mt-2 flex items-center gap-4 text-[12px] font-semibold text-white/70">
+      <div className="relative mt-2 flex items-center gap-3 text-[12px] font-semibold text-white/70">
         <span>Items {formatINR(t.subtotal)}</span>
         <span>GST 5% {formatINR(t.gst)}</span>
-        <button type="button" onClick={() => printBill(t)} className="ml-auto flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 font-bold text-white hover:bg-white/20">
-          <Printer className="size-3.5" /> Print bill
-        </button>
+        <div className="ml-auto flex items-center gap-1.5">
+          <button type="button" onClick={() => setBillOpen(true)} title="Preview thermal bill" className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1.5 font-bold text-white hover:bg-white/20">
+            <ReceiptText className="size-3.5" /> Bill
+          </button>
+          <button type="button" onClick={() => downloadThermalBillPng(bill)} title="Download PNG bill" className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1.5 font-bold text-white hover:bg-white/20">
+            <Download className="size-3.5" />
+          </button>
+          <button type="button" onClick={() => printThermalBill(bill)} title="Print thermal bill" className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1.5 font-bold text-white hover:bg-white/20">
+            <Printer className="size-3.5" /> Print
+          </button>
+        </div>
       </div>
 
       {paid ? (
@@ -107,7 +141,7 @@ export function SettleCard({ t, now, onPay, onCleaned }: {
             <button
               type="button"
               disabled={busy}
-              onClick={() => run(() => onPay(t.table, method))}
+              onClick={() => void collectAndShowBill()}
               className="flex h-11 items-center gap-2 rounded-[14px] bg-leaf-500 px-4 text-[14px] font-extrabold text-white hover:bg-leaf-600 hover:shadow-[0_8px_20px_rgb(127_165_58/0.45)] disabled:opacity-60"
             >
               {busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />} Collect
@@ -117,25 +151,49 @@ export function SettleCard({ t, now, onPay, onCleaned }: {
         </div>
       )}
     </div>
+    {billOpen && <ThermalBillModal bill={bill} onClose={() => setBillOpen(false)} />}
+    </>
   );
 }
 
-/** Small printable bill for the table. */
-function printBill(t: CounterTable) {
-  const w = window.open("", "_blank", "width=380,height=640");
-  if (!w) return;
-  const esc = (s: string) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
-  const rows = t.lines
-    .map((l) => `<tr><td>${l.qty}× ${esc(l.name)}</td><td style="text-align:right">${formatINR(l.price * l.qty)}</td></tr>`)
-    .join("");
-  w.document.write(`<!doctype html><title>Table ${t.table} bill</title><body style="font-family:system-ui;padding:16px;font-size:14px">
-    <h2 style="margin:0">${esc(RESTAURANT.name)}</h2><p style="margin:4px 0 12px">Table ${t.table} · ${new Date().toLocaleString("en-IN")}</p>
-    <table style="width:100%;border-collapse:collapse">${rows}
-    <tr><td style="padding-top:10px;border-top:1px dashed #999">Items</td><td style="padding-top:10px;border-top:1px dashed #999;text-align:right">${formatINR(t.subtotal)}</td></tr>
-    <tr><td>GST 5%</td><td style="text-align:right">${formatINR(t.gst)}</td></tr>
-    <tr><td style="font-weight:800;font-size:18px">Total</td><td style="font-weight:800;font-size:18px;text-align:right">${formatINR(t.total)}</td></tr></table>
-    ${t.payment ? `<p>Paid by ${t.payment.method.toUpperCase()} (test mode)</p>` : ""}
-    <p style="text-align:center;margin-top:18px">Thank you — visit again!</p>
-    <script>print();setTimeout(()=>close(),300)</script></body>`);
-  w.document.close();
+function ThermalBillModal({ bill, onClose }: { bill: ThermalBillData; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4 backdrop-blur-xs" onClick={onClose}>
+      <div
+        className="flex max-h-[90dvh] w-full max-w-[400px] flex-col overflow-hidden rounded-3xl bg-surface shadow-lift"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-line bg-white px-5 py-3.5">
+          <div>
+            <b className="text-[15px] font-extrabold text-ink">Thermal Bill · {bill.tableNo}</b>
+            <p className="text-[11px] font-semibold text-muted">{bill.billNo} · {bill.paid ? `Paid (${bill.paymentMode})` : "Unpaid preview"}</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-full bg-surface text-ink hover:bg-line">
+            <X className="size-4" />
+          </button>
+        </div>
+
+        <div className="overflow-y-auto p-4">
+          <ThermalBillPreview bill={bill} />
+        </div>
+
+        <div className="flex gap-2 border-t border-line bg-white p-3.5">
+          <button
+            type="button"
+            onClick={() => downloadThermalBillPng(bill)}
+            className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-line bg-surface text-[13px] font-extrabold text-ink hover:bg-line"
+          >
+            <Download className="size-4" /> Download PNG
+          </button>
+          <button
+            type="button"
+            onClick={() => printThermalBill(bill)}
+            className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-ink text-[13px] font-extrabold text-white hover:bg-ink-soft"
+          >
+            <Printer className="size-4" /> Print Bill
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }

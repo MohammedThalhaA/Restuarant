@@ -1,8 +1,37 @@
-// Restaurant details shown to customers. The admin panel will edit these later;
-// for now set them with environment variables in web/.env.local.
+// Restaurant details shown to customers and printed on thermal bills.
+// Defaults come from .env.local and can be overridden from /counter Shop Settings.
+
+export interface ShopReceiptSettings {
+  name: string;
+  tagline: string;
+  address: string;
+  phone: string;
+  gstin: string;
+  billPrefix: string;
+}
+
+export const DEFAULT_RECEIPT_SETTINGS: ShopReceiptSettings = {
+  name: process.env.NEXT_PUBLIC_RESTAURANT_NAME ?? "ABC Restaurant",
+  tagline: process.env.NEXT_PUBLIC_RESTAURANT_TAGLINE ?? "GOOD FOOD. GREAT MEMORIES.",
+  address: process.env.NEXT_PUBLIC_RESTAURANT_ADDRESS ?? "",
+  phone: process.env.NEXT_PUBLIC_RESTAURANT_PHONE ?? "",
+  gstin: process.env.NEXT_PUBLIC_RESTAURANT_GSTIN ?? "",
+  billPrefix: process.env.NEXT_PUBLIC_BILL_PREFIX ?? "ABC",
+};
+
+export function resolveReceiptSettings(override?: Partial<ShopReceiptSettings> | null): ShopReceiptSettings {
+  return {
+    name: override?.name?.trim() || DEFAULT_RECEIPT_SETTINGS.name,
+    tagline: override?.tagline !== undefined ? override.tagline.trim() : DEFAULT_RECEIPT_SETTINGS.tagline,
+    address: override?.address !== undefined ? override.address.trim() : DEFAULT_RECEIPT_SETTINGS.address,
+    phone: override?.phone !== undefined ? override.phone.trim() : DEFAULT_RECEIPT_SETTINGS.phone,
+    gstin: override?.gstin !== undefined ? override.gstin.trim() : DEFAULT_RECEIPT_SETTINGS.gstin,
+    billPrefix: override?.billPrefix?.trim() || DEFAULT_RECEIPT_SETTINGS.billPrefix,
+  };
+}
 
 export const RESTAURANT = {
-  name: process.env.NEXT_PUBLIC_RESTAURANT_NAME ?? "ABC Restaurant",
+  name: DEFAULT_RECEIPT_SETTINGS.name,
   wifi: {
     ssid: process.env.NEXT_PUBLIC_WIFI_SSID ?? "ABC_Guest",
     password: process.env.NEXT_PUBLIC_WIFI_PASSWORD ?? "chaat2026",

@@ -9,6 +9,7 @@
 import { randomUUID } from "node:crypto";
 import type { ItemStatus } from "@/lib/order";
 import type { CounterOrder, CounterTable, CounterView, FloorStatus, KitchenTicket, KitchenView, LiveRound, PayMethod, TableView } from "@/lib/api-types";
+import { resolveReceiptSettings, type ShopReceiptSettings } from "@/lib/restaurant";
 import { startOfDay, startOfHour } from "./clock";
 import { newCode, state } from "./db";
 import { findDish, isOrderable, menuDishes, stationFor } from "./menu";
@@ -22,6 +23,8 @@ const MIN = 60_000;
 const EXPECTED_ACCEPT_MS = 1 * MIN;
 /** Rough time from "ready" to "on the table", used only for the customer's estimate. */
 const EXPECTED_SERVE_MS = 1 * MIN;
+/** Delay after "Picked up" before the customer tracking page shows "Served". */
+const SERVE_DELAY_MS = 10_000;
 
 export function newTableConfig(table: number, seats: number): TableConfig {
   return { table, seats, code: newCode(), codeAt: Date.now(), printedAt: null, scans: { day: "", count: 0 } };
@@ -64,8 +67,8 @@ function openTableForOrder(table: number): StoredTable {
   return s.tables[table];
 }
 
-function itemStatus(r: StoredRound, it: StoredItem): ItemStatus {
-  if (r.pickedAt) return "served";
+function itemStatus(r: StoredRound, it: StoredItem, now: number): ItemStatus {
+  if (r.pickedAt && now - r.pickedAt >= SERVE_DELAY_MS) return "served";
   if (it.doneAt) return "ready";
   if (r.acceptedAt) return "cooking";
   return "queued";
@@ -84,20 +87,23 @@ export function viewTable(table: number, now = Date.now()): TableView {
         const m = findDish(it.menuId);
         if (!m) return [];
         const readyAt = it.doneAt ?? cookAt + it.prep * MIN;
-        const servedAt = r.pickedAt ?? readyAt + EXPECTED_SERVE_MS;
+        const servedAt = r.pickedAt ? r.pickedAt + SERVE_DELAY_MS : readyAt + EXPECTED_SERVE_MS;
         return [{
           id: it.id, menuId: it.menuId, roundId: r.id, name: m.name, note: m.note, image: m.image, tint: m.tint,
           qty: it.qty, price: it.price, isVeg: m.isVeg, spice: m.spice,
-          status: itemStatus(r, it), cookAt, readyAt, servedAt,
+          status: itemStatus(r, it, now), cookAt, readyAt, servedAt,
         }];
       }),
     };
   });
   const waiterCalls = t.requests.filter((r) => r.kind === "waiter");
+  const customerName = t.rounds.find((r) => r.by?.trim())?.by?.trim() || "Dine In Guest";
   return {
     now, table, sessionId: t.sessionId, rounds,
     billRequestedAt: t.billRequestedAt, paidAt: t.paidAt, payment: t.payment, rating: t.rating,
     lastWaiterCallAt: waiterCalls.at(-1)?.at ?? null,
+    shop: resolveReceiptSettings(state().settings.receipt),
+    customerName,
   };
 }
 
@@ -318,6 +324,8 @@ function counterTable(table: number, t: StoredTable | undefined, now: number): C
 
   return {
     table,
+    sessionId: t?.sessionId ?? "",
+    customerName: rounds.find((r) => r.by?.trim())?.by?.trim() || "Dine In Guest",
     status,
     since,
     rounds: rounds.length,
@@ -373,6 +381,7 @@ export function viewCounter(now = Date.now()): CounterView {
 
   return {
     now,
+    shop: resolveReceiptSettings(s.settings.receipt),
     tables,
     recent,
     kitchen: {
@@ -392,7 +401,7 @@ export function viewCounter(now = Date.now()): CounterView {
 }
 
 /** Cashier actions. Payments are TEST MODE ONLY. */
-export function counterAction(action: string, input: { table?: number; method?: PayMethod; at?: number; roundId?: string }) {
+export function counterAction(action: string, input: { table?: number; method?: PayMethod; at?: number; roundId?: string; receipt?: Partial<ShopReceiptSettings> }) {
   const s = state();
   const table = input.table ?? 0;
   switch (action) {
@@ -406,6 +415,7 @@ export function counterAction(action: string, input: { table?: number; method?: 
       // close the session so the next guests start with an empty table
       s.history.push({ ...t, table, cleanedAt: Date.now() });
       s.tables[table] = freshTable();
+      delete s.seen[table];
       break;
     }
     case "request-done": {
@@ -421,6 +431,18 @@ export function counterAction(action: string, input: { table?: number; method?: 
       if (!input.roundId) throw new Error("Missing order");
       kitchenAction("picked", input.roundId);
       return;
+    case "save-receipt": {
+      const r = input.receipt ?? {};
+      s.settings.receipt = {
+        name: String(r.name ?? "").trim().slice(0, 60),
+        tagline: String(r.tagline ?? "").trim().slice(0, 80),
+        address: String(r.address ?? "").trim().slice(0, 160),
+        phone: String(r.phone ?? "").trim().slice(0, 30),
+        gstin: String(r.gstin ?? "").trim().slice(0, 30),
+        billPrefix: String(r.billPrefix ?? "").trim().toUpperCase().slice(0, 10),
+      };
+      break;
+    }
     default:
       throw new Error("Unknown action");
   }
