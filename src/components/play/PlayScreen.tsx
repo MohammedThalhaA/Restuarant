@@ -2,12 +2,12 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Crown, Gamepad2, Hourglass, Loader2, RotateCcw, Swords, Users, X } from "lucide-react";
+import { Crown, Gamepad2, Hourglass, Loader2, RotateCcw, Smartphone, Swords, Users, X } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
 import { CHEF, HERO_PATH, STAGE_ANGLES, VIEW_H, VIEW_W, arcPath, pctX, pctY, pointAt } from "@/components/orders/geometry";
 import type { LobbyView, RoomView } from "@/lib/api-types";
 import type { GameKind } from "@/lib/games-rules";
-import { GAMES } from "@/lib/games-rules";
+import { GAMES, applyMove, emptyBoard, outcome } from "@/lib/games-rules";
 import { useLive } from "@/lib/use-live";
 import { FourBoard, SeatMark, XOBoard } from "./Boards";
 import { WifiCard } from "./WifiCard";
@@ -40,10 +40,11 @@ export function PlayScreen({ table }: { table: number }) {
   const joined = Boolean(player.id && player.name);
   const live = useLive<LobbyView>(
     `/api/games?table=${table}&player=${encodeURIComponent(player.id)}&name=${encodeURIComponent(player.name)}`,
-    1500,
+    joined ? 500 : 1500,
   );
   const lobby = live.data;
   const room = lobby?.room ?? null;
+  const [mode, setMode] = useState<"local" | "online">("local");
   const [kind, setKind] = useState<GameKind>("xo");
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -55,10 +56,37 @@ export function PlayScreen({ table }: { table: number }) {
   }, [toast]);
 
   const act = async (payload: Record<string, unknown>) => {
+    const prevLobby = lobby;
+    if (payload.action === "move" && room && room.status === "playing" && room.youAre !== null && typeof payload.move === "number") {
+      const mark = (room.youAre + 1) as 1 | 2;
+      const nextBoard = applyMove(room.kind, room.board, mark, payload.move);
+      if (nextBoard) {
+        const res = outcome(room.kind, nextBoard);
+        const finished = res.winner !== null || res.draw;
+        live.mutate((cur) =>
+          cur?.room
+            ? {
+                ...cur,
+                room: {
+                  ...cur.room,
+                  board: nextBoard,
+                  lastMove: payload.move as number,
+                  turn: finished ? cur.room.turn : ((1 - cur.room.turn) as 0 | 1),
+                  status: finished ? "finished" : "playing",
+                  winner: res.winner ? ((res.winner - 1) as 0 | 1) : null,
+                  draw: res.draw,
+                  line: res.line,
+                },
+              }
+            : cur,
+        );
+      }
+    }
     setBusy(true);
     try {
       await live.post("/api/games", { table, player: player.id, name: player.name, ...payload });
     } catch (e) {
+      if (payload.action === "move" && prevLobby) live.mutate(() => prevLobby);
       setToast(e instanceof Error ? e.message : "Something went wrong");
     } finally {
       setBusy(false);
@@ -71,7 +99,56 @@ export function PlayScreen({ table }: { table: number }) {
         <PlayHero table={table} lobby={lobby} joined={joined} name={player.name} />
 
         <div className="space-y-6 px-4 pt-2">
-          {!joined ? (
+          {!room && (
+            <div className="grid grid-cols-2 gap-1.5 rounded-full bg-surface p-1.5" role="tablist" aria-label="Play mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "local"}
+                onClick={() => setMode("local")}
+                className={`flex h-10 items-center justify-center gap-2 rounded-full text-[13px] font-extrabold transition-colors ${
+                  mode === "local" ? "bg-ink text-white shadow-soft" : "text-ink/70 hover:text-ink"
+                }`}
+              >
+                <Smartphone className="size-4" /> Same Mobile
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "online"}
+                onClick={() => setMode("online")}
+                className={`flex h-10 items-center justify-center gap-2 rounded-full text-[13px] font-extrabold transition-colors ${
+                  mode === "online" ? "bg-ink text-white shadow-soft" : "text-ink/70 hover:text-ink"
+                }`}
+              >
+                <Users className="size-4" /> Other Tables
+              </button>
+            </div>
+          )}
+
+          {mode === "local" && !room ? (
+            <>
+              <section>
+                <h2 className="mb-3 text-[17px] font-bold">Pick a game</h2>
+                <div className="grid grid-cols-2 gap-3">
+                  {(Object.keys(GAMES) as GameKind[]).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setKind(k)}
+                      aria-pressed={kind === k}
+                      className={`rounded-[26px] border-2 p-3 text-left transition-colors ${kind === k ? "border-ink bg-white shadow-soft" : "border-transparent bg-surface"}`}
+                    >
+                      <GamePreview kind={k} />
+                      <p className="mt-2.5 text-[15px] font-extrabold">{GAMES[k].name}</p>
+                      <p className="text-[11.5px] leading-snug text-muted">{GAMES[k].blurb}</p>
+                    </button>
+                  ))}
+                </div>
+              </section>
+              <LocalGameCard key={kind} kind={kind} />
+            </>
+          ) : !joined ? (
             <JoinCard onJoin={async (n) => player.save(n)} />
           ) : (
             <>
@@ -469,6 +546,121 @@ function JoinCard({ onJoin }: { onJoin: (name: string) => Promise<void> }) {
           Join
         </button>
       </form>
+    </section>
+  );
+}
+
+function LocalGameCard({ kind }: { kind: GameKind }) {
+  const [p1, setP1] = useState("Player 1");
+  const [p2, setP2] = useState("Player 2");
+  const [starter, setStarter] = useState<0 | 1>(0);
+  const [turn, setTurn] = useState<0 | 1>(0);
+  const [board, setBoard] = useState(() => emptyBoard(kind));
+  const [lastMove, setLastMove] = useState<number | null>(null);
+  const [scores, setScores] = useState<[number, number, number]>([0, 0, 0]); // [p1, draws, p2]
+
+  const res = outcome(kind, board);
+  const finished = res.winner !== null || res.draw;
+
+  const playMove = (move: number) => {
+    if (finished) return;
+    const next = applyMove(kind, board, (turn + 1) as 1 | 2, move);
+    if (!next) return;
+    setBoard(next);
+    setLastMove(move);
+    const nextRes = outcome(kind, next);
+    if (nextRes.winner === 1) setScores(([a, d, b]) => [a + 1, d, b]);
+    else if (nextRes.winner === 2) setScores(([a, d, b]) => [a, d, b + 1]);
+    else if (nextRes.draw) setScores(([a, d, b]) => [a, d + 1, b]);
+    else setTurn((1 - turn) as 0 | 1);
+  };
+
+  const playAgain = () => {
+    const nextStarter = (1 - starter) as 0 | 1;
+    setStarter(nextStarter);
+    setTurn(nextStarter);
+    setBoard(emptyBoard(kind));
+    setLastMove(null);
+  };
+
+  const resetAll = () => {
+    setStarter(0);
+    setTurn(0);
+    setBoard(emptyBoard(kind));
+    setLastMove(null);
+    setScores([0, 0, 0]);
+  };
+
+  const name1 = p1.trim() || "Player 1";
+  const name2 = p2.trim() || "Player 2";
+
+  return (
+    <section className="rounded-[28px] bg-surface p-4">
+      <div className="mb-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+        <div className={`flex items-center gap-2 rounded-2xl px-2.5 py-2 transition-colors ${!finished && turn === 0 ? "bg-white shadow-soft" : ""}`}>
+          <SeatMark kind={kind} seat={0} className="size-6 shrink-0" />
+          <input
+            value={p1}
+            onChange={(e) => setP1(e.target.value)}
+            maxLength={14}
+            aria-label="Player 1 name"
+            className="min-w-0 flex-1 bg-transparent text-[13.5px] font-bold outline-none"
+          />
+        </div>
+        <span className="text-[11px] font-extrabold text-muted">
+          {scores[0]}–{scores[1]}–{scores[2]}
+        </span>
+        <div className={`flex flex-row-reverse items-center gap-2 rounded-2xl px-2.5 py-2 text-right transition-colors ${!finished && turn === 1 ? "bg-white shadow-soft" : ""}`}>
+          <SeatMark kind={kind} seat={1} className="size-6 shrink-0" />
+          <input
+            value={p2}
+            onChange={(e) => setP2(e.target.value)}
+            maxLength={14}
+            aria-label="Player 2 name"
+            className="min-w-0 flex-1 bg-transparent text-right text-[13.5px] font-bold outline-none"
+          />
+        </div>
+      </div>
+
+      {kind === "xo" ? (
+        <XOBoard board={board} line={res.line} canPlay={!finished} onMove={playMove} />
+      ) : (
+        <FourBoard board={board} line={res.line} lastMove={lastMove} canPlay={!finished} onMove={playMove} />
+      )}
+
+      <div className="mt-4 text-center">
+        <p className={`text-[17px] font-extrabold ${res.winner ? "text-leaf-600" : ""}`}>
+          {res.winner === 1
+            ? `${name1} wins! 🎉`
+            : res.winner === 2
+              ? `${name2} wins! 🎉`
+              : res.draw
+                ? "It's a draw!"
+                : `${turn === 0 ? name1 : name2}'s turn`}
+        </p>
+        {!finished && (
+          <p className="mt-0.5 text-[12px] text-muted">
+            Pass &amp; play on this phone · {kind === "four" ? "tap a column" : "tap a square"}
+          </p>
+        )}
+      </div>
+
+      <div className="mt-4 flex gap-2.5">
+        <button
+          type="button"
+          onClick={playAgain}
+          className="flex h-12 flex-1 items-center justify-center gap-2 rounded-full bg-ink text-[14px] font-semibold text-white"
+        >
+          <RotateCcw className="size-4" /> {finished ? "Play again" : "Restart"}
+        </button>
+        <button
+          type="button"
+          onClick={resetAll}
+          className="flex h-12 items-center justify-center rounded-full bg-white px-5 text-[13.5px] font-semibold shadow-soft"
+        >
+          Reset score
+        </button>
+      </div>
     </section>
   );
 }
