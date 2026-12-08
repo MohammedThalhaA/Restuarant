@@ -2,14 +2,15 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Crown, Gamepad2, Hourglass, Loader2, RotateCcw, Swords, Users, X } from "lucide-react";
+import { Crown, Gamepad2, Hourglass, Loader2, RotateCcw, Smartphone, Swords, User, Users, X } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
 import { CHEF, HERO_PATH, STAGE_ANGLES, VIEW_H, VIEW_W, arcPath, pctX, pctY, pointAt } from "@/components/orders/geometry";
 import type { LobbyView, RoomView } from "@/lib/api-types";
 import type { GameKind } from "@/lib/games-rules";
-import { GAMES } from "@/lib/games-rules";
+import { GAMES, applyMove, outcome } from "@/lib/games-rules";
 import { useLive } from "@/lib/use-live";
 import { FourBoard, SeatMark, XOBoard } from "./Boards";
+import { PassAndPlayGames, SoloGames } from "./OfflineGames";
 import { WifiCard } from "./WifiCard";
 
 const ID_KEY = "abc-player-id";
@@ -40,10 +41,11 @@ export function PlayScreen({ table }: { table: number }) {
   const joined = Boolean(player.id && player.name);
   const live = useLive<LobbyView>(
     `/api/games?table=${table}&player=${encodeURIComponent(player.id)}&name=${encodeURIComponent(player.name)}`,
-    1500,
+    joined ? 500 : 1500,
   );
   const lobby = live.data;
   const room = lobby?.room ?? null;
+  const [mode, setMode] = useState<"solo" | "local" | "online">("local");
   const [kind, setKind] = useState<GameKind>("xo");
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -55,10 +57,37 @@ export function PlayScreen({ table }: { table: number }) {
   }, [toast]);
 
   const act = async (payload: Record<string, unknown>) => {
+    const prevLobby = lobby;
+    if (payload.action === "move" && room && room.status === "playing" && room.youAre !== null && typeof payload.move === "number") {
+      const mark = (room.youAre + 1) as 1 | 2;
+      const nextBoard = applyMove(room.kind, room.board, mark, payload.move);
+      if (nextBoard) {
+        const res = outcome(room.kind, nextBoard);
+        const finished = res.winner !== null || res.draw;
+        live.mutate((cur) =>
+          cur?.room
+            ? {
+                ...cur,
+                room: {
+                  ...cur.room,
+                  board: nextBoard,
+                  lastMove: payload.move as number,
+                  turn: finished ? cur.room.turn : ((1 - cur.room.turn) as 0 | 1),
+                  status: finished ? "finished" : "playing",
+                  winner: res.winner ? ((res.winner - 1) as 0 | 1) : null,
+                  draw: res.draw,
+                  line: res.line,
+                },
+              }
+            : cur,
+        );
+      }
+    }
     setBusy(true);
     try {
       await live.post("/api/games", { table, player: player.id, name: player.name, ...payload });
     } catch (e) {
+      if (payload.action === "move" && prevLobby) live.mutate(() => prevLobby);
       setToast(e instanceof Error ? e.message : "Something went wrong");
     } finally {
       setBusy(false);
@@ -71,7 +100,49 @@ export function PlayScreen({ table }: { table: number }) {
         <PlayHero table={table} lobby={lobby} joined={joined} name={player.name} />
 
         <div className="space-y-6 px-4 pt-2">
-          {!joined ? (
+          {!room && (
+            <div className="grid grid-cols-3 gap-1 rounded-full bg-surface p-1.5" role="tablist" aria-label="Play mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "solo"}
+                onClick={() => setMode("solo")}
+                className={`flex h-10 items-center justify-center gap-1.5 rounded-full text-[12.5px] font-extrabold transition-colors ${
+                  mode === "solo" ? "bg-ink text-white shadow-soft" : "text-ink/70 hover:text-ink"
+                }`}
+              >
+                <User className="size-3.5" /> Solo
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "local"}
+                onClick={() => setMode("local")}
+                className={`flex h-10 items-center justify-center gap-1.5 rounded-full text-[12.5px] font-extrabold transition-colors ${
+                  mode === "local" ? "bg-ink text-white shadow-soft" : "text-ink/70 hover:text-ink"
+                }`}
+              >
+                <Smartphone className="size-3.5" /> Same Mobile
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "online"}
+                onClick={() => setMode("online")}
+                className={`flex h-10 items-center justify-center gap-1.5 rounded-full text-[12.5px] font-extrabold transition-colors ${
+                  mode === "online" ? "bg-ink text-white shadow-soft" : "text-ink/70 hover:text-ink"
+                }`}
+              >
+                <Users className="size-3.5" /> Other Tables
+              </button>
+            </div>
+          )}
+
+          {mode === "solo" && !room ? (
+            <SoloGames />
+          ) : mode === "local" && !room ? (
+            <PassAndPlayGames GamePreview={GamePreview} />
+          ) : !joined ? (
             <JoinCard onJoin={async (n) => player.save(n)} />
           ) : (
             <>
@@ -113,7 +184,7 @@ export function PlayScreen({ table }: { table: number }) {
                     </div>
                     {(lobby?.online.length ?? 0) === 0 ? (
                       <p className="py-3 text-center text-[13px] text-muted">
-                        Nobody else is on the Play screen yet. Start an open game — anyone who opens Play will see it.
+                        Nobody else is on the Play screen yet. Start an open game â€” anyone who opens Play will see it.
                       </p>
                     ) : (
                       <ul className="space-y-1.5">
@@ -122,7 +193,7 @@ export function PlayScreen({ table }: { table: number }) {
                             <span className="grid size-9 place-items-center rounded-full bg-peach text-[13px] font-extrabold">{p.name.slice(0, 1).toUpperCase()}</span>
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-[14px] font-bold">{p.name}</span>
-                              <span className="block text-[11.5px] text-muted">Table {p.table}{p.table === table ? " · your table" : ""}</span>
+                              <span className="block text-[11.5px] text-muted">Table {p.table}{p.table === table ? " Â· your table" : ""}</span>
                             </span>
                             <button
                               type="button"
@@ -140,13 +211,13 @@ export function PlayScreen({ table }: { table: number }) {
 
                   {(lobby?.open.length ?? 0) > 0 && (
                     <section className="rounded-[28px] bg-butter p-4">
-                      <h2 className="mb-2 text-[17px] font-bold">Open games — jump in</h2>
+                      <h2 className="mb-2 text-[17px] font-bold">Open games â€” jump in</h2>
                       <ul className="space-y-1.5">
                         {lobby!.open.map((r) => (
                           <li key={r.id} className="flex items-center gap-3 rounded-2xl bg-white px-3 py-2">
                             <SeatMark kind={r.kind} seat={0} className="size-6" />
                             <span className="min-w-0 flex-1">
-                              <span className="block truncate text-[14px] font-bold">{r.players[0]?.name} · Table {r.players[0]?.table}</span>
+                              <span className="block truncate text-[14px] font-bold">{r.players[0]?.name} Â· Table {r.players[0]?.table}</span>
                               <span className="block text-[11.5px] text-muted">{GAMES[r.kind].name}</span>
                             </span>
                             <button type="button" disabled={busy} onClick={() => act({ action: "join", roomId: r.id })} className="h-9 rounded-full bg-leaf-500 px-4 text-[12.5px] font-semibold text-white">
@@ -233,7 +304,7 @@ function GameCard({ room, busy, act }: { room: RoomView; busy: boolean; act: (p:
       <section className="rounded-[28px] bg-surface p-5 text-center">
         <Hourglass className="mx-auto size-9 animate-pulse text-ink/60" />
         <p className="mt-2 text-[18px] font-extrabold">
-          {room.invited ? `Waiting for ${room.invited.name}…` : "Waiting for someone to join…"}
+          {room.invited ? `Waiting for ${room.invited.name}â€¦` : "Waiting for someone to joinâ€¦"}
         </p>
         <p className="mt-1 text-[13px] text-muted">
           {room.invited
@@ -253,7 +324,7 @@ function GameCard({ room, busy, act }: { room: RoomView; busy: boolean; act: (p:
       <div className="mb-4 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
         <PlayerTag name="You" table={room.players[me]?.table} kind={room.kind} seat={me as 0 | 1} active={room.status === "playing" && room.turn === me} />
         <span className="text-[12px] font-extrabold text-muted">VS</span>
-        <PlayerTag name={opp?.name ?? "—"} table={opp?.table} kind={room.kind} seat={(1 - me) as 0 | 1} active={room.status === "playing" && room.turn !== me} alignRight />
+        <PlayerTag name={opp?.name ?? "â€”"} table={opp?.table} kind={room.kind} seat={(1 - me) as 0 | 1} active={room.status === "playing" && room.turn !== me} alignRight />
       </div>
 
       {room.kind === "xo" ? (
@@ -272,9 +343,9 @@ function GameCard({ room, busy, act }: { room: RoomView; busy: boolean; act: (p:
             className={`text-[17px] font-extrabold ${won ? "text-leaf-600" : lost ? "text-nonveg" : ""}`}
           >
             {room.status === "playing"
-              ? myTurn ? "Your turn" : `${opp?.name ?? "They"} is thinking…`
+              ? myTurn ? "Your turn" : `${opp?.name ?? "They"} is thinkingâ€¦`
               : room.draw ? "It's a draw!"
-              : won ? (room.forfeit ? `${opp?.name} left — you win!` : "You win! 🎉")
+              : won ? (room.forfeit ? `${opp?.name} left â€” you win!` : "You win! ðŸŽ‰")
               : `${opp?.name} wins this one`}
           </motion.p>
         </AnimatePresence>
@@ -378,12 +449,12 @@ function PlayHero({ table, lobby, joined, name }: { table: number; lobby: LobbyV
       <b className="text-[12px]">{room.turn === me ? "Your turn" : "Their turn"}</b>
     </span>
   ) : (
-    <span className="text-[44px] leading-none">{room.draw ? "🤝" : room.winner === me ? "🏆" : "🙂"}</span>
+    <span className="text-[44px] leading-none">{room.draw ? "ðŸ¤" : room.winner === me ? "ðŸ†" : "ðŸ™‚"}</span>
   );
   const pill = !joined
     ? "Enter your name to play"
     : room
-      ? `${GAMES[room.kind].name} · ${room.status === "waiting" ? "waiting" : room.status === "playing" ? "live" : "finished"}`
+      ? `${GAMES[room.kind].name} Â· ${room.status === "waiting" ? "waiting" : room.status === "playing" ? "live" : "finished"}`
       : `${lobby?.online.length ?? 0} players online`;
 
   return (
@@ -410,7 +481,7 @@ function PlayHero({ table, lobby, joined, name }: { table: number; lobby: LobbyV
 
       <div className="absolute inset-x-4 top-4 text-center min-[380px]:inset-x-5">
         <h1 className="text-[17px] leading-tight font-extrabold tracking-tight">Table Games</h1>
-        <p className="text-[11.5px] font-medium text-ink/55">Table {table}{name ? ` · ${name}` : ""}</p>
+        <p className="text-[11.5px] font-medium text-ink/55">Table {table}{name ? ` Â· ${name}` : ""}</p>
       </div>
 
       <div className="absolute left-1/2 -translate-x-1/2" style={{ top: pctY(CHEF.top), width: pctX(CHEF.size), aspectRatio: "1" }}>
@@ -448,7 +519,7 @@ function JoinCard({ onJoin }: { onJoin: (name: string) => Promise<void> }) {
   const [name, setName] = useState("");
   return (
     <section className="rounded-[28px] bg-surface p-5">
-      <h2 className="text-[20px] font-extrabold tracking-tight">Play while you wait 🎮</h2>
+      <h2 className="text-[20px] font-extrabold tracking-tight">Play while you wait ðŸŽ®</h2>
       <p className="mt-1 text-[13px] text-muted">XO and Four in a Row against people at other tables. Pick a name so they know who you are.</p>
       <form
         className="mt-4 flex gap-2"

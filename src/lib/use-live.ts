@@ -12,6 +12,8 @@ export function useLive<T extends { now: number }>(url: string, intervalMs = 200
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const urlRef = useRef(url);
+  const epochRef = useRef(0);
+  const fetchingRef = useRef(false);
   useEffect(() => {
     urlRef.current = url;
   }, [url]);
@@ -23,12 +25,19 @@ export function useLive<T extends { now: number }>(url: string, intervalMs = 200
   }, []);
 
   const refresh = useCallback(async () => {
+    if (fetchingRef.current) return;
+    fetchingRef.current = true;
+    const startEpoch = epochRef.current;
     try {
       const res = await fetch(urlRef.current, { cache: "no-store" });
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "Couldn't reach the restaurant");
-      adopt((await res.json()) as T);
+      const json = (await res.json()) as T;
+      // Ignore stale GET responses if a POST or optimistic mutation happened while in-flight
+      if (epochRef.current === startEpoch) adopt(json);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Offline");
+      if (epochRef.current === startEpoch) setError(e instanceof Error ? e.message : "Offline");
+    } finally {
+      fetchingRef.current = false;
     }
   }, [adopt]);
 
@@ -48,18 +57,25 @@ export function useLive<T extends { now: number }>(url: string, intervalMs = 200
     };
   }, [refresh, intervalMs, url]);
 
+  const mutate = useCallback((updater: (prev: T | null) => T | null) => {
+    epochRef.current += 1;
+    setData(updater);
+  }, []);
+
   const post = useCallback(
     async (path: string, payload: unknown = {}) => {
+      epochRef.current += 1;
       const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
       const json = await res.json().catch(() => null);
       if (!res.ok) throw new Error(json?.error ?? "Something went wrong");
+      epochRef.current += 1;
       adopt(json as T);
       return json as T;
     },
     [adopt],
   );
 
-  return { data, offset, error, refresh, post };
+  return { data, offset, error, refresh, post, mutate };
 }
 
 /** Current server time, ticking every `tickMs`. */
