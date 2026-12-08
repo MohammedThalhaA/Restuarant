@@ -6,12 +6,13 @@ import { Bell, ChefHat, LogOut, Maximize, Minimize, Search, Volume2, VolumeX } f
 import type { KitchenTicket, KitchenView } from "@/lib/api-types";
 import { createOrder } from "@/lib/order";
 import type { StationId } from "@/lib/stations";
-import { STATIONS } from "@/lib/stations";
 import { chime } from "@/lib/chime";
 import { useLive, useServerNow } from "@/lib/use-live";
 import { Ticket } from "./Ticket";
 
 const MIN = 60_000;
+/** each tablet remembers its kitchen section (the chaat counter's tablet opens on the chaat counter) */
+const STATION_KEY = "abc-kitchen-station";
 const clockFmt = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit" });
 const dayFmt = new Intl.DateTimeFormat("en-IN", { weekday: "short", day: "numeric", month: "short" });
 
@@ -19,7 +20,17 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
   const live = useLive<KitchenView>("/api/kitchen", 2000);
   const now = useServerNow(live.offset);
   const k = live.data;
-  const [station, setStation] = useState<StationId | "all">("all");
+  const [picked, setPicked] = useState<StationId | "all">(() => (typeof window === "undefined" ? "all" : localStorage.getItem(STATION_KEY) || "all"));
+  // a section that was removed on Kitchen setup falls back to all sections
+  const station: StationId | "all" = picked !== "all" && k && !k.stations.some((s) => s.id === picked) ? "all" : picked;
+  const setStation = (id: StationId | "all") => {
+    setPicked(id);
+    try {
+      localStorage.setItem(STATION_KEY, id);
+    } catch {
+      // private mode: it just won't be remembered
+    }
+  };
   const [busy, setBusy] = useState(false);
   const [sound, setSound] = useState(true);
   const [full, setFull] = useState(false);
@@ -34,23 +45,25 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
     if (live.error === "Staff only") onSignedOut();
   }, [live.error, onSignedOut]);
 
-  // detect brand-new orders → chime + toast + highlight for 60 s
+  // detect brand-new orders for this section → chime + toast + highlight for 60 s
   useEffect(() => {
     if (!k) return;
     const ids = new Set(k.tickets.map((t) => t.id));
     if (seen.current) {
-      const added = k.tickets.filter((t) => !seen.current!.has(t.id) && t.status === "new");
+      const added = k.tickets.filter(
+        (t) => !seen.current!.has(t.id) && (station === "all" || t.station === station) && (t.status === "new" || (!t.cook && t.status === "ready")),
+      );
       if (added.length) {
         const t = added[0];
         const qty = t.items.reduce((n, i) => n + i.qty, 0);
-        setToast(`New order — ${t.takeaway !== null ? `Takeaway #${t.takeaway}` : `Table ${t.table}`} · ${qty} ${qty === 1 ? "item" : "items"}`);
+        setToast(`New order — ${t.takeaway !== null ? `Takeaway #${t.takeaway}` : `Table ${t.table}`} · ${t.stationName} · ${qty} ${qty === 1 ? "item" : "items"}`);
         setFreshIds((s) => new Set([...s, ...added.map((a) => a.id)]));
         if (sound) chime();
         setTimeout(() => setFreshIds((s) => new Set([...s].filter((id) => !added.some((a) => a.id === id)))), 60_000);
       }
     }
     seen.current = ids;
-  }, [k, sound]);
+  }, [k, sound, station]);
 
   useEffect(() => {
     if (!toast) return;
@@ -64,11 +77,12 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
     return () => document.removeEventListener("fullscreenchange", onFs);
   }, []);
 
+  // every action is on one section's part of an order
   const act = useCallback(
-    async (action: string, roundId: string, itemId?: string) => {
+    async (action: string, t: KitchenTicket, itemId?: string) => {
       setBusy(true);
       try {
-        await live.post("/api/kitchen", { action, roundId, itemId });
+        await live.post("/api/kitchen", { action, roundId: t.roundId, station: t.station, itemId });
       } catch (e) {
         setToast(e instanceof Error ? e.message : "Something went wrong");
       } finally {
@@ -87,8 +101,7 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
   };
 
   const tickets = useMemo(() => k?.tickets ?? [], [k]);
-  const inStation = (t: KitchenTicket) => station === "all" || t.items.some((i) => i.station === station);
-  const visible = tickets.filter(inStation);
+  const visible = useMemo(() => tickets.filter((t) => station === "all" || t.station === station), [tickets, station]);
   const cols = {
     new: visible.filter((t) => t.status === "new"),
     cooking: visible.filter((t) => t.status === "cooking"),
@@ -101,23 +114,24 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
       (t.status === "ready" && Boolean(t.readyAt) && now - t.readyAt! > 5 * MIN),
     [now],
   );
-  const lateCount = tickets.filter(isTicketLate).length;
+  const lateCount = visible.filter(isTicketLate).length;
 
   useEffect(() => {
-    const newlyLate = tickets.filter((t) => isTicketLate(t) && !alertedLate.current.has(t.id));
+    const newlyLate = visible.filter((t) => isTicketLate(t) && !alertedLate.current.has(t.id));
     if (newlyLate.length > 0) {
       for (const t of newlyLate) alertedLate.current.add(t.id);
-      setToast(`Running late — Table ${newlyLate[0].table} (Order #${newlyLate[0].code})`);
+      const t = newlyLate[0];
+      setToast(`Running late — ${t.takeaway !== null ? `Takeaway #${t.takeaway}` : `Table ${t.table}`} · ${t.stationName} (Order #${t.code})`);
       if (sound) chime();
     }
-  }, [tickets, isTicketLate, sound]);
+  }, [visible, isTicketLate, sound]);
 
   // "To cook now": every dish not done yet in New + Cooking, added up
   const toCook = useMemo(() => {
     const m = new Map<string, number>();
     for (const t of tickets) {
-      if (t.status === "ready") continue;
-      for (const i of t.items) if (!i.doneAt && (station === "all" || i.station === station)) m.set(i.name, (m.get(i.name) ?? 0) + i.qty);
+      if (t.status === "ready" || (station !== "all" && t.station !== station)) continue;
+      for (const i of t.items) if (!i.doneAt) m.set(i.name, (m.get(i.name) ?? 0) + i.qty);
     }
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
   }, [tickets, station]);
@@ -172,27 +186,30 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
             </div>
           </div>
 
-          <nav style={{ "--i": 2 } as CSSProperties} className="rise no-scrollbar order-last flex w-full min-w-0 gap-1.5 overflow-x-auto p-1 xl:order-2 xl:ml-3 xl:w-auto xl:flex-1" aria-label="Stations">
-            {[{ id: "all" as const, name: "All stations" }, ...STATIONS].map((s) => {
-              const count = s.id === "all" ? tickets.length : tickets.filter((t) => t.items.some((i) => i.station === s.id)).length;
-              const on = station === s.id;
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setStation(s.id)}
-                  aria-pressed={on}
-                  className={`relative flex h-9 shrink-0 items-center gap-2 rounded-full border px-3 text-[12.5px] font-bold whitespace-nowrap sm:h-10 sm:px-3.5 sm:text-[13px] ${
-                    on ? "border-ink text-white" : "border-white bg-white/70 text-ink/70 hover:bg-white hover:text-ink hover:shadow-soft"
-                  }`}
-                >
-                  {on && <motion.span layoutId="kitchen-station-pill" transition={{ type: "spring", stiffness: 480, damping: 36 }} className="absolute -inset-px rounded-full bg-ink" />}
-                  <span className="relative">{s.name}</span>
-                  <b className={`relative rounded-full px-2 py-0.5 text-[11.5px] ${on ? "bg-white/20" : "bg-surface text-ink"}`}>{count}</b>
-                </button>
-              );
-            })}
-          </nav>
+          {/* section tabs — a shop with one kitchen has none */}
+          {(k?.stations.length ?? 0) > 1 && (
+            <nav style={{ "--i": 2 } as CSSProperties} className="rise no-scrollbar order-last flex w-full min-w-0 gap-1.5 overflow-x-auto p-1 xl:order-2 xl:ml-3 xl:w-auto xl:flex-1" aria-label="Stations">
+              {[{ id: "all", name: "All stations" }, ...(k?.stations ?? [])].map((s) => {
+                const count = s.id === "all" ? tickets.length : tickets.filter((t) => t.station === s.id).length;
+                const on = station === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setStation(s.id)}
+                    aria-pressed={on}
+                    className={`relative flex h-9 shrink-0 items-center gap-2 rounded-full border px-3 text-[12.5px] font-bold whitespace-nowrap sm:h-10 sm:px-3.5 sm:text-[13px] ${
+                      on ? "border-ink text-white" : "border-white bg-white/70 text-ink/70 hover:bg-white hover:text-ink hover:shadow-soft"
+                    }`}
+                  >
+                    {on && <motion.span layoutId="kitchen-station-pill" transition={{ type: "spring", stiffness: 480, damping: 36 }} className="absolute -inset-px rounded-full bg-ink" />}
+                    <span className="relative">{s.name}</span>
+                    <b className={`relative rounded-full px-2 py-0.5 text-[11.5px] ${on ? "bg-white/20" : "bg-surface text-ink"}`}>{count}</b>
+                  </button>
+                );
+              })}
+            </nav>
+          )}
         </div>
 
         <div className="no-scrollbar mt-2.5 flex gap-2 overflow-x-auto pb-0.5 sm:gap-2.5">
@@ -230,17 +247,17 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
       <main className="grid min-h-0 flex-1 grid-cols-1 gap-[18px] px-4 pt-3.5 pb-6 sm:px-7 xl:grid-cols-[1fr_1fr_1fr_300px] xl:pb-0">
         <div className={`${mobileTab === "new" ? "flex" : "hidden"} min-h-0 flex-col xl:flex`}>
           <Column i={4} loading={!k} title="New" count={cols.new.length} badge="bg-ink" hint="Oldest first" empty="No new orders — waiting for customers…">
-            {cols.new.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={freshIds.has(t.id)} waiterName={waiterFor(t.table)} />)}
+            {cols.new.map((t) => <Ticket key={t.id} t={t} now={now} station={station} sections={k?.stations.length ?? 1} busy={busy} act={act} fresh={freshIds.has(t.id)} waiterName={waiterFor(t.table)} />)}
           </Column>
         </div>
         <div className={`${mobileTab === "cooking" ? "flex" : "hidden"} min-h-0 flex-col xl:flex`}>
           <Column i={5} loading={!k} title="Cooking" count={cols.cooking.length} badge="bg-spice" hint="Tap a dish when it's done" empty="Nothing cooking. Start an order from New.">
-            {cols.cooking.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={false} waiterName={waiterFor(t.table)} />)}
+            {cols.cooking.map((t) => <Ticket key={t.id} t={t} now={now} station={station} sections={k?.stations.length ?? 1} busy={busy} act={act} fresh={false} waiterName={waiterFor(t.table)} />)}
           </Column>
         </div>
         <div className={`${mobileTab === "ready" ? "flex" : "hidden"} min-h-0 flex-col xl:flex`}>
           <Column i={6} loading={!k} title="Ready" count={cols.ready.length} badge="bg-leaf-500" hint="The table and waiter see it instantly" empty="Ready orders wait here for the waiter.">
-            {cols.ready.map((t) => <Ticket key={t.id} t={t} now={now} station={station} busy={busy} act={act} fresh={false} waiterName={waiterFor(t.table)} />)}
+            {cols.ready.map((t) => <Ticket key={t.id} t={t} now={now} station={station} sections={k?.stations.length ?? 1} busy={busy} act={act} fresh={false} waiterName={waiterFor(t.table)} />)}
           </Column>
         </div>
 

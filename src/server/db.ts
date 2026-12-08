@@ -146,7 +146,7 @@ const emptyState = (): State => ({
   takeaway: [],
   soldOut: [],
   tableConfig: [],
-  settings: { baseUrl: null, receipt: null, rooms: null },
+  settings: { baseUrl: null, receipt: null, rooms: null, stations: null },
   menu: [],
   seen: {},
   games: null,
@@ -245,6 +245,7 @@ function toState(results: pg.QueryResult[], scope: Scope, now: number): State {
     if (r.key === "base_url") s.settings.baseUrl = r.value ?? null;
     if (r.key === "receipt" && r.value && typeof r.value === "object") s.settings.receipt = r.value;
     if (r.key === "rooms" && Array.isArray(r.value) && r.value.length) s.settings.rooms = r.value;
+    if (r.key === "stations" && Array.isArray(r.value) && r.value.length) s.settings.stations = r.value;
   }
 
   s.tableConfig = rows.tables.map((r) => ({
@@ -318,7 +319,15 @@ function toState(results: pg.QueryResult[], scope: Scope, now: number): State {
     sessions.get(r.session_id)?.rounds.push(round);
   }
   for (const r of rows.orderItems) {
-    rounds.get(r.round_id)?.items.push({ id: r.id, menuId: r.menu_id, qty: r.qty, price: r.price, prep: r.prep_min, doneAt: ms(r.done_at) });
+    rounds.get(r.round_id)?.items.push({
+      id: r.id, menuId: r.menu_id, qty: r.qty, price: r.price, prep: r.prep_min,
+      startedAt: ms(r.started_at), doneAt: ms(r.done_at), pickedAt: ms(r.picked_at),
+    });
+  }
+  // orders from before each dish had its own times: the whole round started / was picked up together
+  for (const r of rounds.values()) {
+    if (r.acceptedAt && r.items.every((i) => !i.startedAt)) for (const i of r.items) i.startedAt = r.acceptedAt;
+    if (r.pickedAt && r.items.every((i) => !i.pickedAt)) for (const i of r.items) i.pickedAt = r.pickedAt;
   }
   for (const r of rows.requests) sessions.get(r.session_id)?.requests.push({ id: r.id, kind: r.kind, at: ms(r.at)!, doneAt: ms(r.done_at) });
 
@@ -370,6 +379,7 @@ function rowsOf(s: State, now: number): TableRows[] {
   const settings = new Map<string, Row>([["base_url", { key: "base_url", value: JSON.stringify(s.settings.baseUrl) }]]);
   if (s.settings.receipt) settings.set("receipt", { key: "receipt", value: JSON.stringify(s.settings.receipt) });
   if (s.settings.rooms) settings.set("rooms", { key: "rooms", value: JSON.stringify(s.settings.rooms) });
+  if (s.settings.stations) settings.set("stations", { key: "stations", value: JSON.stringify(s.settings.stations) });
   const tables = map(s.tableConfig, (c) => String(c.table), (c) => ({
     table_no: c.table,
     seats: c.seats,
@@ -446,7 +456,10 @@ function rowsOf(s: State, now: number): TableRows[] {
         picked_at: date(r.pickedAt),
       });
       r.items.forEach((it, ii) =>
-        orderItems.set(it.id, { id: it.id, round_id: r.id, position: ii, menu_id: it.menuId, qty: it.qty, price: it.price, prep_min: it.prep, done_at: date(it.doneAt) }),
+        orderItems.set(it.id, {
+          id: it.id, round_id: r.id, position: ii, menu_id: it.menuId, qty: it.qty, price: it.price, prep_min: it.prep,
+          started_at: date(it.startedAt), done_at: date(it.doneAt), picked_at: date(it.pickedAt),
+        }),
       );
     });
     for (const q of t.requests) requests.set(q.id, { id: q.id, session_id: t.sessionId, kind: q.kind, at: date(q.at), done_at: date(q.doneAt) });
@@ -467,8 +480,9 @@ function rowsOf(s: State, now: number): TableRows[] {
     { table: "menu_categories", key: ["id"], rows: categories },
     { table: "menu_items", key: ["id"], rows: items },
     { table: "table_sessions", key: ["id"], rows: sessions },
-    { table: "order_rounds", key: ["id"], rows: rounds },
-    { table: "order_items", key: ["id"], rows: orderItems },
+    // cancelled orders and removed dishes are deleted (only rows loaded for this request can go)
+    { table: "order_rounds", key: ["id"], rows: rounds, deletable: true },
+    { table: "order_items", key: ["id"], rows: orderItems, deletable: true },
     { table: "table_requests", key: ["id"], rows: requests },
     { table: "guest_seen", key: ["table_no"], rows: seen },
   ];

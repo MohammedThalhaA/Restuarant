@@ -6,7 +6,7 @@
 
 import { randomUUID } from "node:crypto";
 import { TINTS, type Category, type MenuDish, type MenuView } from "@/lib/menu";
-import { STATIONS, stationOf, type StationId } from "@/lib/stations";
+import { DEFAULT_STATIONS, STATION_ID, stationOf, type Station, type StationId } from "@/lib/stations";
 import { query, state } from "./db";
 import type { StoredCategory, StoredDish } from "./types";
 
@@ -37,7 +37,15 @@ export function isOrderable(id: string) {
   return false;
 }
 
-export const stationFor = (categoryId: string): StationId => categories().find((c) => c.id === categoryId)?.station ?? stationOf(categoryId);
+/** The kitchen sections, in order (the restaurant's own list, or the starting four). */
+export const stations = (): Station[] => state().settings.stations ?? DEFAULT_STATIONS;
+
+/** Which section makes a category's dishes (the first section if its own was removed). */
+export function stationFor(categoryId: string): Station {
+  const list = stations();
+  const id = categories().find((c) => c.id === categoryId)?.station ?? stationOf(categoryId);
+  return list.find((s) => s.id === id) ?? list[0];
+}
 
 /** Every dish that's on the menu (hidden ones too) — the kitchen's sold-out list. */
 export const menuDishes = () => liveCategories().flatMap((c) => c.items.filter((i) => !i.deleted).map((i) => ({ ...i, tint: c.tint, categoryId: c.id })));
@@ -46,7 +54,7 @@ const clean = (c: StoredCategory): Category => ({
   id: c.id,
   name: c.name,
   tint: c.tint,
-  station: c.station ?? stationOf(c.id),
+  station: stationFor(c.id).id,
   items: c.items.filter((i) => !i.deleted).map((i) => {
     const copy: StoredDish = { ...i };
     delete copy.deleted;
@@ -63,7 +71,8 @@ export function guestMenu(now = Date.now()): MenuView {
 }
 
 export interface MenuAdminView extends MenuView {
-  stations: { id: StationId; name: string }[];
+  /** kitchen sections, with how many categories use each */
+  stations: (Station & { categories: number })[];
   counts: { dishes: number; soldOut: number; hidden: number };
 }
 
@@ -76,7 +85,7 @@ export function adminMenu(now = Date.now()): MenuAdminView {
     now,
     categories: cats,
     soldOut,
-    stations: STATIONS.map((s) => ({ id: s.id, name: s.name })),
+    stations: stations().map((s) => ({ ...s, categories: cats.filter((c) => c.station === s.id).length })),
     counts: { dishes: all.length, soldOut: soldOut.length, hidden: all.filter((d) => d.hidden).length },
   };
 }
@@ -154,11 +163,18 @@ function locate(id: string | undefined) {
   throw new Error("That dish isn't on the menu any more");
 }
 
-const stationOk = (s: unknown): s is StationId => STATIONS.some((x) => x.id === s);
+const stationOk = (s: unknown): s is StationId => stations().some((x) => x.id === s);
+
+function stationName(input: string | undefined, except?: Station) {
+  const name = (input ?? "").trim();
+  if (name.length < 2 || name.length > 24) throw new Error("Section name should be 2–24 letters");
+  if (stations().some((x) => x !== except && x.name.toLowerCase() === name.toLowerCase())) throw new Error(`There's already a ${name} section`);
+  return name;
+}
 
 export function menuAction(
   action: string,
-  input: { id?: string; dish?: DishInput; soldOut?: boolean; name?: string; station?: string; ids?: string[] },
+  input: { id?: string; dish?: DishInput; soldOut?: boolean; name?: string; station?: string; ids?: string[]; cook?: boolean },
 ): string | void {
   const s = state();
   switch (action) {
@@ -197,7 +213,7 @@ export function menuAction(
       if (name.length < 2 || name.length > 30) throw new Error("Category name should be 2–30 letters");
       if (liveCategories().some((c) => c.name.toLowerCase() === name.toLowerCase())) throw new Error(`There's already a ${name} category`);
       const id = uniqueId(name, new Set(categories().map((c) => c.id)));
-      s.menu.push({ id, name, tint: TINTS[s.menu.length % TINTS.length], station: stationOk(input.station) ? input.station : "mains", items: [] });
+      s.menu.push({ id, name, tint: TINTS[s.menu.length % TINTS.length], station: stationOk(input.station) ? input.station : stations()[0].id, items: [] });
       save();
       return id;
     }
@@ -223,6 +239,41 @@ export function menuAction(
       if (ids.length !== live.length || !live.every((c) => ids.includes(c.id))) throw new Error("The menu changed — try again");
       const rank = new Map(ids.map((id, i) => [id, i]));
       s.menu.sort((a, b) => (rank.get(a.id) ?? 999) - (rank.get(b.id) ?? 999));
+      break;
+    }
+    // kitchen sections — each category picks one; the kitchen screen has a tab for each
+    case "add-station": {
+      const list = stations();
+      if (list.length >= 12) throw new Error("That's the most sections (12)");
+      const name = stationName(input.name);
+      const id = uniqueId(name, new Set(list.map((x) => x.id))).slice(0, 24);
+      if (!STATION_ID.test(id)) throw new Error("Use letters or numbers in the name");
+      s.settings.stations = [...list, { id, name, cook: input.cook !== false }];
+      save();
+      return id;
+    }
+    case "edit-station": {
+      const list = stations().map((x) => ({ ...x }));
+      const st = list.find((x) => x.id === input.station);
+      if (!st) throw new Error("That section is gone");
+      if (input.name !== undefined) st.name = stationName(input.name, stations().find((x) => x.id === st.id));
+      if (typeof input.cook === "boolean") st.cook = input.cook;
+      s.settings.stations = list;
+      break;
+    }
+    case "one-kitchen": {
+      // no sections: one kitchen screen makes everything
+      s.settings.stations = [{ id: "kitchen", name: "Kitchen", cook: true }];
+      for (const c of s.menu) c.station = "kitchen";
+      break;
+    }
+    case "delete-station": {
+      const list = stations();
+      if (!list.some((x) => x.id === input.station)) throw new Error("That section is gone");
+      if (list.length <= 1) throw new Error("Keep at least one section");
+      const using = liveCategories().filter((c) => stationFor(c.id).id === input.station);
+      if (using.length) throw new Error(`Move ${using.map((c) => c.name).join(", ")} to another section first`);
+      s.settings.stations = list.filter((x) => x.id !== input.station);
       break;
     }
     default:

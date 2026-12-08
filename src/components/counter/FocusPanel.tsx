@@ -31,7 +31,7 @@ export function FocusPanel({ t, room, shop, menu, now, onPay, onCleaned, onActio
   if (!t) {
     return (
       <>
-        <div className="relative h-[240px] shrink-0 overflow-hidden rounded-[20px] bg-[radial-gradient(320px_200px_at_50%_62%,#fff_0%,#fdf3e2_45%,#f4ecdf_100%)] 2xl:h-[280px]">
+        <div className="relative h-[clamp(120px,19vh,250px)] min-h-[100px] shrink overflow-hidden rounded-[20px] bg-[radial-gradient(320px_200px_at_50%_62%,#fff_0%,#fdf3e2_45%,#f4ecdf_100%)]">
           <TableStage seats={4} status="free" occupied={false} />
           <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-b from-transparent to-white/85" />
         </div>
@@ -59,7 +59,7 @@ export function FocusPanel({ t, room, shop, menu, now, onPay, onCleaned, onActio
 
   return (
     <>
-      <div key={t.table} className="relative h-[240px] shrink-0 animate-[pop-in_.35s_backwards] overflow-hidden rounded-[20px] bg-[radial-gradient(320px_200px_at_50%_62%,#fff_0%,#fdf3e2_45%,#f4ecdf_100%)] 2xl:h-[280px]">
+      <div key={t.table} className="relative h-[clamp(120px,19vh,250px)] min-h-[100px] shrink animate-[pop-in_.35s_backwards] overflow-hidden rounded-[20px] bg-[radial-gradient(320px_200px_at_50%_62%,#fff_0%,#fdf3e2_45%,#f4ecdf_100%)]">
         <TableStage seats={t.seats ?? 4} status={t.status} occupied={busy} turn={0} />
         <span className="absolute top-3 left-3 flex h-[30px] items-center gap-2 rounded-full bg-white pr-3 pl-2.5 text-[12px] font-extrabold shadow-soft">
           <i className="size-2.5 rounded-full" style={{ background: s.color, boxShadow: `0 0 0 4px ${s.color}38` }} />
@@ -104,14 +104,17 @@ export function FocusPanel({ t, room, shop, menu, now, onPay, onCleaned, onActio
           </ol>
 
           <div className="mx-1 mt-1 flex shrink-0 items-center gap-2">
-            <h3 className="text-[15px] font-extrabold">Order · {rounds} {rounds === 1 ? "round" : "rounds"}</h3>
-            <small className="text-[11.5px] font-semibold text-muted">{t.items} items · {rupees(t.total)}</small>
+            <h3 className="shrink-0 text-[15px] font-extrabold">Order · {rounds} {rounds === 1 ? "round" : "rounds"}</h3>
+            <small className="truncate text-[11.5px] font-semibold text-muted">
+              {t.activeRounds.map((r) => `#${r.code}`).join(" · ")} · {t.items} items
+            </small>
+            <b className="ml-auto shrink-0 text-[13px] font-extrabold">{rupees(t.total)}</b>
           </div>
-          <div className="no-scrollbar mx-1 min-h-0 flex-1 overflow-y-auto">
+          <div className="no-scrollbar mx-1 min-h-[96px] flex-1 overflow-y-auto">
             {t.dishes.map((d, i) => (
-              <div key={d.id} style={{ "--i": i } as React.CSSProperties} className="rise flex items-center gap-2.5 border-b border-dashed border-line py-1.5">
-                <span className="relative size-10 shrink-0 overflow-hidden rounded-xl bg-surface">
-                  <Image src={d.image} alt="" fill sizes="40px" className="object-cover" />
+              <div key={d.id} style={{ "--i": i } as React.CSSProperties} className="rise flex items-center gap-2.5 border-b border-dashed border-line py-1">
+                <span className="relative size-9 shrink-0 overflow-hidden rounded-xl bg-surface">
+                  <Image src={d.image} alt="" fill sizes="36px" className="object-cover" />
                 </span>
                 <div className="min-w-0">
                   <b className="block truncate text-[13px] font-extrabold">{d.name}</b>
