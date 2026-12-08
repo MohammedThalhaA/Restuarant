@@ -7,7 +7,6 @@ import { GAMES, applyMove, emptyBoard, outcome } from "@/lib/games-rules";
 import { FourBoard, SeatMark, XOBoard } from "./Boards";
 
 type SoloKind = "xo-bot" | "four-bot" | "memory";
-type LocalKind = GameKind | "dots";
 
 /* ------------------------------------------------------------------ */
 /* Smart bot AI helpers                                                */
@@ -266,7 +265,7 @@ function MemoryGameCard() {
 /* ------------------------------------------------------------------ */
 
 export function PassAndPlayGames({ GamePreview }: { GamePreview: React.ComponentType<{ kind: GameKind }> }) {
-  const [kind, setKind] = useState<LocalKind>("xo");
+  const [kind, setKind] = useState<GameKind>("xo");
 
   return (
     <>
@@ -286,18 +285,6 @@ export function PassAndPlayGames({ GamePreview }: { GamePreview: React.Component
               <p className="line-clamp-2 text-[10.5px] leading-snug text-muted">{GAMES[k].blurb}</p>
             </button>
           ))}
-          <button
-            type="button"
-            onClick={() => setKind("dots")}
-            aria-pressed={kind === "dots"}
-            className={`rounded-[22px] border-2 p-2.5 text-left transition-colors ${kind === "dots" ? "border-ink bg-white shadow-soft" : "border-transparent bg-surface"}`}
-          >
-            <div className="grid aspect-square w-full place-items-center rounded-2xl bg-white text-[26px] font-extrabold text-ink">
-              ⊞
-            </div>
-            <p className="mt-2 truncate text-[13px] font-extrabold">Dots &amp; Boxes</p>
-            <p className="line-clamp-2 text-[10.5px] leading-snug text-muted">Complete boxes to score</p>
-          </button>
         </div>
       </section>
 

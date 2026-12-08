@@ -7,9 +7,9 @@ import { BottomNav } from "@/components/BottomNav";
 import { CHEF, HERO_PATH, STAGE_ANGLES, VIEW_H, VIEW_W, arcPath, pctX, pctY, pointAt } from "@/components/orders/geometry";
 import type { LobbyView, RoomView } from "@/lib/api-types";
 import type { GameKind } from "@/lib/games-rules";
-import { GAMES, applyMove, outcome } from "@/lib/games-rules";
+import { GAMES, applyMove, keepsTurn, outcome } from "@/lib/games-rules";
 import { useLive } from "@/lib/use-live";
-import { FourBoard, SeatMark, XOBoard } from "./Boards";
+import { DotsBoard, FourBoard, SeatMark, XOBoard } from "./Boards";
 import { PassAndPlayGames, SoloGames } from "./OfflineGames";
 import { WifiCard } from "./WifiCard";
 
@@ -64,6 +64,7 @@ export function PlayScreen({ table }: { table: number }) {
       if (nextBoard) {
         const res = outcome(room.kind, nextBoard);
         const finished = res.winner !== null || res.draw;
+        const keep = !finished && keepsTurn(room.kind, room.board, nextBoard);
         live.mutate((cur) =>
           cur?.room
             ? {
@@ -72,7 +73,7 @@ export function PlayScreen({ table }: { table: number }) {
                   ...cur.room,
                   board: nextBoard,
                   lastMove: payload.move as number,
-                  turn: finished ? cur.room.turn : ((1 - cur.room.turn) as 0 | 1),
+                  turn: finished || keep ? cur.room.turn : ((1 - cur.room.turn) as 0 | 1),
                   status: finished ? "finished" : "playing",
                   winner: res.winner ? ((res.winner - 1) as 0 | 1) : null,
                   draw: res.draw,
@@ -158,18 +159,18 @@ export function PlayScreen({ table }: { table: number }) {
                 <>
                   <section>
                     <h2 className="mb-3 text-[17px] font-bold">Pick a game</h2>
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-3 gap-2.5">
                       {(Object.keys(GAMES) as GameKind[]).map((k) => (
                         <button
                           key={k}
                           type="button"
                           onClick={() => setKind(k)}
                           aria-pressed={kind === k}
-                          className={`rounded-[26px] border-2 p-3 text-left transition-colors ${kind === k ? "border-ink bg-white shadow-soft" : "border-transparent bg-surface"}`}
+                          className={`rounded-[22px] border-2 p-2.5 text-left transition-colors ${kind === k ? "border-ink bg-white shadow-soft" : "border-transparent bg-surface"}`}
                         >
                           <GamePreview kind={k} />
-                          <p className="mt-2.5 text-[15px] font-extrabold">{GAMES[k].name}</p>
-                          <p className="text-[11.5px] leading-snug text-muted">{GAMES[k].blurb}</p>
+                          <p className="mt-2 truncate text-[13px] font-extrabold">{GAMES[k].name}</p>
+                          <p className="line-clamp-2 text-[10.5px] leading-snug text-muted">{GAMES[k].blurb}</p>
                         </button>
                       ))}
                     </div>
@@ -329,8 +330,10 @@ function GameCard({ room, busy, act }: { room: RoomView; busy: boolean; act: (p:
 
       {room.kind === "xo" ? (
         <XOBoard board={room.board} line={room.line} canPlay={myTurn && !busy} onMove={(i) => void act({ action: "move", roomId: room.id, move: i })} />
-      ) : (
+      ) : room.kind === "four" ? (
         <FourBoard board={room.board} line={room.line} lastMove={room.lastMove} canPlay={myTurn && !busy} onMove={(c) => void act({ action: "move", roomId: room.id, move: c })} />
+      ) : (
+        <DotsBoard board={room.board} lastMove={room.lastMove} canPlay={myTurn && !busy} onMove={(e) => void act({ action: "move", roomId: room.id, move: e })} />
       )}
 
       <div className="mt-4 text-center">
@@ -350,7 +353,9 @@ function GameCard({ room, busy, act }: { room: RoomView; busy: boolean; act: (p:
           </motion.p>
         </AnimatePresence>
         {myTurn && (
-          <p className="mt-0.5 text-[12px] text-muted">{room.kind === "four" ? "Tap a column to drop your disc" : "Tap a square"}</p>
+          <p className="mt-0.5 text-[12px] text-muted">
+            {room.kind === "four" ? "Tap a column to drop your disc" : room.kind === "dots" ? "Tap a line between dots" : "Tap a square"}
+          </p>
         )}
       </div>
 
@@ -422,6 +427,13 @@ function GamePreview({ kind }: { kind: GameKind }) {
             {v !== 0 && <SeatMark kind="xo" seat={(v - 1) as 0 | 1} className="size-5" />}
           </span>
         ))}
+      </div>
+    );
+  }
+  if (kind === "dots") {
+    return (
+      <div className="grid aspect-square w-full place-items-center rounded-2xl bg-white text-[26px] font-extrabold text-ink">
+        ⊞
       </div>
     );
   }
