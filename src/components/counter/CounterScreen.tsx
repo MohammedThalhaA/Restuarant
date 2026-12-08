@@ -112,7 +112,10 @@ export function CounterScreen() {
     if (r) setRoomPick(r);
   };
 
-  const pay = (table: number, method: PayMethod) => post({ action: "pay", table, method }, `Table ${table} paid by ${method.toUpperCase()} (test mode)`);
+  const pay = async (table: number, method: PayMethod) => {
+    await post({ action: "pay", table, method }, `Table ${table} paid by ${method.toUpperCase()}${v?.payments.live ? "" : " (test mode)"}`);
+    setPicked(table); // stay on the table just paid (its bill opens next), even if it was only auto-picked
+  };
   const cleaned = async (table: number) => {
     await post({ action: "cleaned", table }, `Table ${table} is free for new guests`);
     setPicked(null);
@@ -425,7 +428,7 @@ export function CounterScreen() {
                 <EditHints room={room?.name ?? ""} tables={scene.length} seats={seatsHere} />
               )
             ) : (
-              <FocusPanel t={shown} room={shown?.place ? rooms.find((r) => r.id === shown.place!.room)?.name ?? null : null} shop={v.shop} menu={v.menu} now={now} onPay={pay} onCleaned={cleaned} onAction={post} />
+              <FocusPanel t={shown} room={shown?.place ? rooms.find((r) => r.id === shown.place!.room)?.name ?? null : null} shop={v.shop} payments={v.payments} menu={v.menu} now={now} onPay={pay} onCleaned={cleaned} onAction={post} />
             )}
           </section>
         </div>
@@ -741,6 +744,19 @@ function ShopSettingsModal({
                 onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })}
                 placeholder="29ABCDE1234F1Z5"
                 className="h-10 w-full rounded-xl border border-line bg-surface px-3 font-semibold uppercase outline-none focus:border-ink focus:bg-white"
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block font-bold text-ink/80">FSSAI Licence No. (optional)</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={14}
+                value={form.fssai ?? ""}
+                onChange={(e) => setForm({ ...form, fssai: e.target.value.replace(/[^0-9]/g, "") })}
+                placeholder="14-digit number"
+                className="h-10 w-full rounded-xl border border-line bg-surface px-3 font-semibold outline-none focus:border-ink focus:bg-white"
               />
             </label>
 

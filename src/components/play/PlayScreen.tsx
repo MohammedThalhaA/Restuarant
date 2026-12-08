@@ -261,7 +261,7 @@ export function PlayScreen({ table }: { table: number }) {
             </section>
           )}
 
-          <WifiCard />
+          {lobby?.wifi && <WifiCard wifi={lobby.wifi} />}
           <p className="px-2 text-center text-[11.5px] leading-relaxed text-muted">
             Anyone in the restaurant who opens Play shows up as online. Challenge a player at another table, or start an open game
             for anyone to join. Moves appear on both phones within a second.

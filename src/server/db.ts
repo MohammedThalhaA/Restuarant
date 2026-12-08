@@ -146,7 +146,7 @@ const emptyState = (): State => ({
   takeaway: [],
   soldOut: [],
   tableConfig: [],
-  settings: { baseUrl: null, receipt: null, rooms: null, stations: null },
+  settings: { baseUrl: null, receipt: null, rooms: null, stations: null, wifi: null, payments: null },
   menu: [],
   seen: {},
   games: null,
@@ -246,6 +246,8 @@ function toState(results: pg.QueryResult[], scope: Scope, now: number): State {
     if (r.key === "receipt" && r.value && typeof r.value === "object") s.settings.receipt = r.value;
     if (r.key === "rooms" && Array.isArray(r.value) && r.value.length) s.settings.rooms = r.value;
     if (r.key === "stations" && Array.isArray(r.value) && r.value.length) s.settings.stations = r.value;
+    if (r.key === "wifi" && r.value && typeof r.value === "object") s.settings.wifi = r.value;
+    if (r.key === "payments" && r.value && typeof r.value === "object") s.settings.payments = r.value;
   }
 
   s.tableConfig = rows.tables.map((r) => ({
@@ -295,7 +297,7 @@ function toState(results: pg.QueryResult[], scope: Scope, now: number): State {
       rounds: [],
       billRequestedAt: ms(r.bill_requested_at),
       paidAt: ms(r.paid_at),
-      payment: r.pay_method ? { method: r.pay_method, amount: Number(r.pay_amount), mode: "test" } : null,
+      payment: r.pay_method ? { method: r.pay_method, amount: Number(r.pay_amount), mode: r.pay_mode === "counter" ? "counter" : "test" } : null,
       discount: r.discount ?? null,
       rating: r.rating_stars ? { stars: r.rating_stars, comment: r.rating_comment ?? "" } : null,
       requests: [],
@@ -380,6 +382,8 @@ function rowsOf(s: State, now: number): TableRows[] {
   if (s.settings.receipt) settings.set("receipt", { key: "receipt", value: JSON.stringify(s.settings.receipt) });
   if (s.settings.rooms) settings.set("rooms", { key: "rooms", value: JSON.stringify(s.settings.rooms) });
   if (s.settings.stations) settings.set("stations", { key: "stations", value: JSON.stringify(s.settings.stations) });
+  if (s.settings.wifi) settings.set("wifi", { key: "wifi", value: JSON.stringify(s.settings.wifi) });
+  if (s.settings.payments) settings.set("payments", { key: "payments", value: JSON.stringify(s.settings.payments) });
   const tables = map(s.tableConfig, (c) => String(c.table), (c) => ({
     table_no: c.table,
     seats: c.seats,
@@ -436,7 +440,7 @@ function rowsOf(s: State, now: number): TableRows[] {
       paid_at: date(t.paidAt),
       pay_method: t.payment?.method ?? null,
       pay_amount: t.payment ? t.payment.amount.toFixed(2) : null,
-      pay_mode: t.payment ? "test" : null,
+      pay_mode: t.payment?.mode ?? null,
       discount: t.discount ? JSON.stringify(t.discount) : null,
       rating_stars: t.rating?.stars ?? null,
       rating_comment: t.rating ? t.rating.comment : null,

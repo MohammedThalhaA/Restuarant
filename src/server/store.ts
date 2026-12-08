@@ -18,6 +18,7 @@ import { startOfDay, startOfHour } from "./clock";
 import { newCode, state } from "./db";
 import { findDish, guestMenu, isOrderable, menuDishes, stationFor, stations } from "./menu";
 import type { Station } from "@/lib/stations";
+import { checkMethod, paymentSettings } from "./shop";
 import type { StoredItem, StoredRound, StoredTable, StoredTakeaway, TableConfig } from "./types";
 
 export { newCode, state };
@@ -126,7 +127,31 @@ export function viewTable(table: number, now = Date.now()): TableView {
     shop,
     customerName,
     discount,
+    payments: paymentSettings(),
+    payClaim: payClaimOf(t),
   };
+}
+
+/** Real payments: the guest's latest "I'm paying by …" that the counter hasn't settled yet. */
+function payClaimOf(t: StoredTable) {
+  const r = t.paidAt ? undefined : t.requests.findLast((q) => q.kind.startsWith("pay-") && !q.doneAt);
+  return r ? { method: r.kind.slice(4) as PayMethod, at: r.at } : null;
+}
+
+/**
+ * Real payments (not test mode): the guest says how they're paying — UPI already sent to the shop's
+ * UPI ID, or card / cash to the waiter. Nothing is marked paid: the counter checks and collects.
+ */
+export function claimPayment(table: number, method: PayMethod) {
+  const t = getTable(table);
+  if (t.rounds.length === 0) throw new Error("Nothing to pay yet");
+  if (t.paidAt) return;
+  checkMethod(method);
+  const now = Date.now();
+  for (const q of t.requests) if (q.kind.startsWith("pay-") && !q.doneAt) q.doneAt = now;
+  t.requests.push({ id: randomUUID(), kind: `pay-${method}`, at: now });
+  t.billRequestedAt ??= now;
+  save();
 }
 
 /* ------------------------------------------------------------------ */
@@ -223,14 +248,20 @@ export function totalOf(table: number) {
   return billOf(allItems, shop.serviceChargePct, t.discount).total;
 }
 
-/** TEST MODE ONLY — no real money moves. A real gateway (Razorpay/UPI) replaces this later. */
+/**
+ * Marks the bill paid. Test mode: a demo payment, no money moves. Real payments: the counter confirms
+ * money it has received (to the shop's UPI ID, its card machine or cash) — no gateway yet.
+ */
 export function pay(table: number, method: PayMethod) {
   const t = getTable(table);
   if (t.rounds.length === 0) throw new Error("Nothing to pay");
   if (t.paidAt) return;
-  t.billRequestedAt ??= Date.now();
-  t.paidAt = Date.now();
-  t.payment = { method, amount: totalOf(table), mode: "test" };
+  checkMethod(method);
+  const now = Date.now();
+  t.billRequestedAt ??= now;
+  t.paidAt = now;
+  t.payment = { method, amount: totalOf(table), mode: paymentSettings().live ? "counter" : "test" };
+  for (const q of t.requests) if (q.kind.startsWith("pay-") && !q.doneAt) q.doneAt = now; // the guest's "I'm paying by …" is settled
   save();
 }
 
@@ -560,6 +591,7 @@ export function viewCounter(now = Date.now()): CounterView {
   return {
     now,
     shop: resolveReceiptSettings(s.settings.receipt),
+    payments: paymentSettings(),
     rooms: floorRooms(),
     tables,
     recent,
@@ -584,7 +616,7 @@ export function viewCounter(now = Date.now()): CounterView {
   };
 }
 
-/** Cashier actions. Payments are TEST MODE ONLY. */
+/** Cashier actions. Payments are test mode unless the shop switched on real payments (staff confirm the money). */
 export function counterAction(
   action: string,
   input: {
@@ -723,6 +755,7 @@ export function counterAction(
         address: String(r.address ?? "").trim().slice(0, 160),
         phone: String(r.phone ?? "").trim().slice(0, 30),
         gstin: String(r.gstin ?? "").trim().slice(0, 30),
+        fssai: String(r.fssai ?? "").replace(/[^0-9]/g, "").slice(0, 14),
         billPrefix: String(r.billPrefix ?? "").trim().toUpperCase().slice(0, 10),
         serviceChargePct: Number.isFinite(sc) ? Math.min(25, Math.max(0, sc)) : 5,
       };
@@ -781,7 +814,7 @@ function nextToken(now = Date.now()) {
 }
 
 /**
- * Bills a takeaway order at the counter: the customer pays first (TEST MODE — no real money moves),
+ * Bills a takeaway order at the counter: the customer pays first (test mode, or real money the counter has taken),
  * then it goes to the kitchen as "Takeaway #token".
  */
 export function placeTakeaway(input: { lines: Record<string, number>; method: PayMethod; name?: string; phone?: string; note?: string }): TakeawayOrder {
@@ -789,6 +822,7 @@ export function placeTakeaway(input: { lines: Record<string, number>; method: Pa
   const items = cartItems(input.lines, now);
   const phone = String(input.phone ?? "").replace(/[^0-9+ ]/g, "").trim();
   if (phone && !/^[0-9+ ]{6,16}$/.test(phone)) throw new Error("That phone number doesn't look right");
+  checkMethod(input.method);
   const token = nextToken(now);
   if (token > 9999) throw new Error("Too many takeaway orders today");
   const subtotal = items.reduce((a, i) => a + i.price * i.qty, 0);
@@ -802,7 +836,7 @@ export function placeTakeaway(input: { lines: Record<string, number>; method: Pa
     }],
     billRequestedAt: now,
     paidAt: now,
-    payment: { method: input.method, amount, mode: "test" },
+    payment: { method: input.method, amount, mode: paymentSettings().live ? "counter" : "test" },
     rating: null,
     requests: [],
     token,
@@ -821,6 +855,7 @@ export function viewTakeaway(now = Date.now()): TakeawayView {
   return {
     now,
     shop: resolveReceiptSettings(s.settings.receipt),
+    payments: paymentSettings(),
     orders: s.takeaway.filter((o) => o.openedAt >= today || o.closedAt === null).sort((a, b) => b.openedAt - a.openedAt).map(takeawayOrder),
     nextToken: nextToken(now),
     menu: guestMenu(now),

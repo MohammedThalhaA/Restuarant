@@ -57,9 +57,9 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
         const t = added[0];
         const qty = t.items.reduce((n, i) => n + i.qty, 0);
         setToast(`New order — ${t.takeaway !== null ? `Takeaway #${t.takeaway}` : `Table ${t.table}`} · ${t.stationName} · ${qty} ${qty === 1 ? "item" : "items"}`);
-        setFreshIds((s) => new Set([...s, ...added.map((a) => a.id)]));
+        setFreshIds((s) => new Set([...s, ...added.flatMap((a) => [a.id, a.roundId])]));
         if (sound) chime();
-        setTimeout(() => setFreshIds((s) => new Set([...s].filter((id) => !added.some((a) => a.id === id)))), 60_000);
+        setTimeout(() => setFreshIds((s) => new Set([...s].filter((id) => !added.some((a) => a.id === id || a.roundId === id)))), 60_000);
       }
     }
     seen.current = ids;
@@ -77,19 +77,24 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
     return () => document.removeEventListener("fullscreenchange", onFs);
   }, []);
 
-  // every action is on one section's part of an order
+  // In "All stations", one order round is shown as one combined ticket; on a specific station tab, only that station's part.
   const act = useCallback(
     async (action: string, t: KitchenTicket, itemId?: string) => {
       setBusy(true);
       try {
-        await live.post("/api/kitchen", { action, roundId: t.roundId, station: t.station, itemId });
+        await live.post("/api/kitchen", {
+          action,
+          roundId: t.roundId,
+          station: station === "all" ? undefined : t.station,
+          itemId,
+        });
       } catch (e) {
         setToast(e instanceof Error ? e.message : "Something went wrong");
       } finally {
         setBusy(false);
       }
     },
-    [live],
+    [live, station],
   );
 
   const setAvailable = async (menuId: string, available: boolean) => {
@@ -101,7 +106,41 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
   };
 
   const tickets = useMemo(() => k?.tickets ?? [], [k]);
-  const visible = useMemo(() => tickets.filter((t) => station === "all" || t.station === station), [tickets, station]);
+  const visible = useMemo(() => {
+    const byRound = new Map<string, KitchenTicket[]>();
+    for (const t of tickets) {
+      const list = byRound.get(t.roundId) ?? [];
+      list.push(t);
+      byRound.set(t.roundId, list);
+    }
+    return [...byRound.values()].flatMap((parts): KitchenTicket[] => {
+      const allItems = parts.flatMap((p) => p.items);
+      if (station !== "all") {
+        const mine = parts.find((p) => p.station === station);
+        if (!mine) return [];
+        // Show all dishes of the order for context, but drive status/timer/actions from this station's part
+        return [{ ...mine, id: mine.roundId, items: allItems }];
+      }
+      if (parts.length === 1) return parts;
+      const first = parts[0];
+      const accepted = parts.flatMap((p) => (p.acceptedAt ? [p.acceptedAt] : []));
+      const ready = parts.every((p) => p.status === "ready");
+      const cooking = !ready && parts.some((p) => p.status === "cooking" || p.status === "ready");
+      const readyTimes = parts.flatMap((p) => (p.readyAt ? [p.readyAt] : []));
+      return [{
+        ...first,
+        id: first.roundId,
+        station: "all",
+        stationName: parts.map((p) => p.stationName).join(" · "),
+        cook: parts.some((p) => p.cook),
+        status: ready ? "ready" : cooking ? "cooking" : "new",
+        acceptedAt: accepted.length ? Math.min(...accepted) : null,
+        readyAt: ready && readyTimes.length ? Math.max(...readyTimes) : null,
+        targetMs: Math.max(...parts.map((p) => p.targetMs)),
+        items: allItems,
+      }];
+    });
+  }, [tickets, station]);
   const cols = {
     new: visible.filter((t) => t.status === "new"),
     cooking: visible.filter((t) => t.status === "cooking"),
@@ -190,7 +229,7 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
           {(k?.stations.length ?? 0) > 1 && (
             <nav style={{ "--i": 2 } as CSSProperties} className="rise no-scrollbar order-last flex w-full min-w-0 gap-1.5 overflow-x-auto p-1 xl:order-2 xl:ml-3 xl:w-auto xl:flex-1" aria-label="Stations">
               {[{ id: "all", name: "All stations" }, ...(k?.stations ?? [])].map((s) => {
-                const count = s.id === "all" ? tickets.length : tickets.filter((t) => t.station === s.id).length;
+                const count = s.id === "all" ? new Set(tickets.map((t) => t.roundId)).size : tickets.filter((t) => t.station === s.id).length;
                 const on = station === s.id;
                 return (
                   <button

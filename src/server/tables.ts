@@ -9,6 +9,7 @@ import { networkInterfaces } from "node:os";
 import type { FloorStatus } from "@/lib/api-types";
 import { MAX_ROOMS, freeSpot, layoutProblem, roundPos, snap, type FloorRoom, type PlacedTable } from "@/lib/layout";
 import { RESTAURANT } from "@/lib/restaurant";
+import { guestWifi } from "./shop";
 import { dayKey } from "./clock";
 import { bad, parseTable } from "./http";
 import { isStaffToken } from "./staff";
@@ -156,7 +157,7 @@ export function viewTables(req: Request, now = Date.now()): TablesView {
     now,
     base: { url, kind: addressKind(url), fromSettings: Boolean(saved) },
     suggestions: lanAddresses(req).filter((s) => s !== url),
-    wifi: { ssid: RESTAURANT.wifi.ssid, password: RESTAURANT.wifi.password },
+    wifi: guestWifi() ?? { ssid: "", password: "" },
     restaurant: RESTAURANT.name,
     tables: tableConfigs().map((c) => ({
       table: c.table,

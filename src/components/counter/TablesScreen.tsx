@@ -90,7 +90,8 @@ export function TablesScreen() {
   const rows = v.tables;
   const shown = rows.find((t) => t.table === picked) ?? rows[0] ?? null;
   const seats = rows.reduce((n, t) => n + t.seats, 0);
-  const cardOf = (t: Row): CardData => ({ ...t, restaurant: v.restaurant, wifi: v.wifi, showWifi, showSeats });
+  // Wi-Fi comes from Payments & Wi-Fi; with none shared there, the card shows the "order from your phone" line
+  const cardOf = (t: Row): CardData => ({ ...t, restaurant: v.restaurant, wifi: v.wifi, showWifi: showWifi && Boolean(v.wifi.ssid), showSeats });
   const sheet = printing ? rows.filter((t) => printing.includes(t.table)).map(cardOf) : [];
 
   return (
@@ -536,7 +537,13 @@ function Preview({ d, style, onStyle, showWifi, onWifi, showSeats, onSeats, onPr
           <TableCard style={style} d={d} />
         </div>
       </div>
-      <Toggle label="Show free Wi-Fi on the card" icon={<Wifi className="size-3.5" />} on={showWifi} onChange={onWifi} disabled={style === "sticker"} />
+      <Toggle
+        label={d.wifi.ssid ? "Show free Wi-Fi on the card" : "Show free Wi-Fi (add it in Payments & Wi-Fi)"}
+        icon={<Wifi className="size-3.5" />}
+        on={showWifi}
+        onChange={onWifi}
+        disabled={style === "sticker" || !d.wifi.ssid}
+      />
       <Toggle label={`Show table seats (“Seats ${d.seats}”)`} on={showSeats} onChange={onSeats} disabled={style === "sticker"} />
       <div className="mt-3 grid grid-cols-2 gap-2.5">
         <button

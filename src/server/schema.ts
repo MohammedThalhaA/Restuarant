@@ -11,7 +11,7 @@
 //   guest_seen ─ last time a guest phone had a table's menu open
 //   game_players, game_rooms, game_wins ─ the table games
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export const SCHEMA_SQL = /* sql */ `
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -177,4 +177,13 @@ DO $$ BEGIN
 END $$;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS started_at timestamptz;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS picked_at timestamptz;
+
+-- v5: real payments recorded by the counter (money taken by the shop's own UPI ID, card machine or cash),
+-- besides test-mode ones.
+ALTER TABLE table_sessions DROP CONSTRAINT IF EXISTS table_sessions_pay_mode_check;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'table_sessions_pay_mode' AND conrelid = 'table_sessions'::regclass) THEN
+    ALTER TABLE table_sessions ADD CONSTRAINT table_sessions_pay_mode CHECK (pay_mode IN ('test', 'counter'));
+  END IF;
+END $$;
 `;

@@ -4,22 +4,27 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Copy, QrCode, Wifi } from "lucide-react";
 import QRCode from "qrcode";
-import { RESTAURANT, wifiQrPayload } from "@/lib/restaurant";
+import { wifiQrPayload } from "@/lib/restaurant";
 
 /**
  * Free Wi-Fi details. A web page can't switch a phone's Wi-Fi by itself, so we show the name,
  * a copy-password button, and a Wi-Fi QR code a friend can scan with their camera to join.
  */
-export function WifiCard() {
-  const { ssid, password } = RESTAURANT.wifi;
+export function WifiCard({ wifi }: { wifi: { ssid: string; password: string } }) {
+  const { ssid, password } = wifi;
   const [copied, setCopied] = useState(false);
   const [showQr, setShowQr] = useState(false);
   const [svg, setSvg] = useState("");
 
+  // the shop can change its Wi-Fi at any time, so the QR is redrawn for the current name and password
   useEffect(() => {
-    if (!showQr || svg) return;
-    void QRCode.toString(wifiQrPayload(ssid, password), { type: "svg", margin: 1, color: { dark: "#141414", light: "#ffffff" } }).then(setSvg);
-  }, [showQr, svg, ssid, password]);
+    if (!showQr) return;
+    let live = true;
+    void QRCode.toString(wifiQrPayload(ssid, password), { type: "svg", margin: 1, color: { dark: "#141414", light: "#ffffff" } }).then((s) => live && setSvg(s));
+    return () => {
+      live = false;
+    };
+  }, [showQr, ssid, password]);
 
   const copy = async () => {
     try {
@@ -40,12 +45,20 @@ export function WifiCard() {
         <div className="min-w-0 flex-1">
           <p className="truncate text-[14px] font-bold">Free Wi-Fi · {ssid}</p>
           <p className="truncate text-[11.5px] font-medium text-muted">
-            Password: <span className="font-mono text-ink">{password}</span>
+            {password ? (
+              <>
+                Password: <span className="font-mono text-ink">{password}</span>
+              </>
+            ) : (
+              "No password needed"
+            )}
           </p>
         </div>
-        <button type="button" onClick={() => void copy()} aria-label="Copy Wi-Fi password" className="grid size-11 place-items-center rounded-full bg-surface">
-          {copied ? <Check className="size-[18px] text-leaf-600" strokeWidth={2.6} /> : <Copy className="size-[18px]" />}
-        </button>
+        {password && (
+          <button type="button" onClick={() => void copy()} aria-label="Copy Wi-Fi password" className="grid size-11 place-items-center rounded-full bg-surface">
+            {copied ? <Check className="size-[18px] text-leaf-600" strokeWidth={2.6} /> : <Copy className="size-[18px]" />}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setShowQr((s) => !s)}

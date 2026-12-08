@@ -52,7 +52,8 @@ export function Ticket({
 }) {
   const [confirmCancel, setConfirmCancel] = useState(false);
   const timer = timerOf(t, now);
-  const done = t.items.filter((i) => i.doneAt).length;
+  const mine = station === "all" ? t.items : t.items.filter((i) => i.station === station);
+  const done = mine.filter((i) => i.doneAt).length;
   const late = timer.tone === "late";
 
   return (
@@ -108,8 +109,9 @@ export function Ticket({
       {/* dishes */}
       <ul className="mt-2.5 space-y-1.5">
         {t.items.map((it) => {
+          const other = station !== "all" && it.station !== station;
           const isDone = Boolean(it.doneAt);
-          const canTick = t.status !== "ready";
+          const canTick = !other && t.status !== "ready";
           return (
             <li key={it.id}>
               <button
@@ -117,7 +119,15 @@ export function Ticket({
                 disabled={!canTick || busy}
                 onClick={() => act("toggle-item", t, it.id)}
                 className={`flex w-full items-center gap-2.5 rounded-[14px] px-2.5 py-2 text-left transition-colors ${
-                  t.status === "ready" ? "bg-white" : isDone ? "bg-leaf-50" : "bg-surface hover:bg-[#efefea]"
+                  other
+                    ? "bg-surface/60 opacity-40"
+                    : t.status === "ready"
+                      ? "bg-white"
+                      : isDone
+                        ? "bg-leaf-50"
+                        : station !== "all"
+                          ? "bg-surface ring-1 ring-ink/12 hover:bg-[#efefea]"
+                          : "bg-surface hover:bg-[#efefea]"
                 }`}
                 aria-label={`${isDone ? "Undo" : "Mark done"}: ${it.qty} × ${it.name}`}
               >
@@ -126,11 +136,11 @@ export function Ticket({
                   <span className={`flex items-center gap-1.5 text-[14px] font-bold ${isDone && t.status !== "ready" ? "text-ink/45 line-through" : ""}`}>
                     <VegMark veg={it.isVeg} /> <span className="truncate">{it.name}</span>
                   </span>
-                  {isDone && t.status === "cooking" && (
+                  {isDone && !other && t.status === "cooking" && (
                     <span className="block text-[11px] font-semibold text-muted">Done {timeFmt.format(it.doneAt!)}</span>
                   )}
                 </span>
-                {t.status !== "new" && (
+                {t.status !== "new" && !other && (
                   <span
                     className={`grid size-7 shrink-0 place-items-center rounded-full border-2 ${
                       isDone ? "border-leaf-500 bg-leaf-500 text-white" : "border-dashed border-spice bg-white"
@@ -157,9 +167,9 @@ export function Ticket({
         {t.status === "cooking" && (
           <>
             <div className="min-w-[120px] flex-1">
-              <span className="mb-1 block text-[11px] font-bold text-muted">{done} of {t.items.length} dishes ready</span>
+              <span className="mb-1 block text-[11px] font-bold text-muted">{done} of {mine.length} dishes ready</span>
               <div className="h-1.5 overflow-hidden rounded-full bg-surface">
-                <motion.div className="h-full rounded-full bg-spice" animate={{ width: `${(done / t.items.length) * 100}%` }} />
+                <motion.div className="h-full rounded-full bg-spice" animate={{ width: `${mine.length ? (done / mine.length) * 100 : 0}%` }} />
               </div>
             </div>
             {/* only this section's dishes on this card — other sections' dishes are on their own cards */}

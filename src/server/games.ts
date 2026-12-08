@@ -10,6 +10,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { LobbyView, RoomView } from "@/lib/api-types";
+import { guestWifi } from "./shop";
 import type { GameKind } from "@/lib/games-rules";
 import { GAMES, applyMove, emptyBoard, outcome } from "@/lib/games-rules";
 import { state } from "./db";
@@ -204,5 +205,6 @@ export function lobby(playerId: string, table: number): LobbyView {
     invites: [...rooms.values()].filter((r) => r.status === "waiting" && r.invitedId === playerId).map((r) => viewRoom(r, playerId)),
     room: mine ? viewRoom(mine, playerId) : null,
     wins: [...wins.entries()].map(([t, w]) => ({ table: t, wins: w })).sort((a, b) => b.wins - a.wins),
+    wifi: guestWifi(),
   };
 }

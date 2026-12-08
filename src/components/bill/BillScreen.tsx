@@ -3,15 +3,17 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, Banknote, CreditCard, Download, FlaskConical, Loader2, ReceiptText, Smartphone, Star, Users } from "lucide-react";
+import { ArrowLeft, Banknote, BellRing, CreditCard, Download, ExternalLink, FlaskConical, Loader2, ReceiptText, ShieldCheck, Smartphone, Star, Users } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
 import { SplitBillModal } from "@/components/SplitBillModal";
 import { ThermalBillPreview } from "@/components/ThermalBillPreview";
+import { UpiQr } from "@/components/UpiQr";
 import { ChefMascot } from "@/components/mascot/ChefMascot";
 import type { MascotState } from "@/components/mascot/mascot";
 import { ChefAvatar } from "@/components/orders/ChefAvatar";
 import type { PayMethod, TableView } from "@/lib/api-types";
 import { GST_RATE, billOf, formatINR } from "@/lib/order";
+import { canShowUpi, canUsePos, payModeLabel, posProviderLabel, upiLink } from "@/lib/payments";
 import { buildThermalBillData, downloadThermalBillPng, type ThermalBillData } from "@/lib/thermal-bill";
 import { useLive } from "@/lib/use-live";
 
@@ -24,9 +26,10 @@ const METHODS: { id: PayMethod; label: string; hint: string; Icon: typeof Smartp
 export function BillScreen({ table, mascotClips }: { table: number; mascotClips: readonly MascotState[] }) {
   const live = useLive<TableView>(`/api/tables/${table}`, 4000);
   const view = live.data;
-  const [method, setMethod] = useState<PayMethod>("upi");
+  const [picked, setPicked] = useState<PayMethod>("upi");
   const [paying, setPaying] = useState(false);
   const [splitOpen, setSplitOpen] = useState(false);
+  const [changing, setChanging] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const lines = useMemo(() => {
@@ -43,12 +46,24 @@ export function BillScreen({ table, mascotClips }: { table: number; mascotClips:
   const serviceChargePct = view?.shop.serviceChargePct ?? 0;
   const { subtotal, gst, serviceCharge, discountAmount, total } = billOf(lines, serviceChargePct, view?.discount);
 
+  // only the ways this shop takes money; real payments go to the shop (UPI ID / card machine / cash)
+  const methods = METHODS.filter((m) => view?.payments.methods[m.id] ?? true);
+  const method = methods.some((m) => m.id === picked) ? picked : (methods[0]?.id ?? "cash");
+  const realPay = view?.payments.live ?? false;
+  const upiReady = Boolean(view && canShowUpi(view.payments));
+  const posReady = Boolean(view && canUsePos(view.payments));
+  const pos = view?.payments.pos;
+  const upiNote = `${view?.shop.name ?? "Bill"} · Table ${table}`;
+  const claim = view?.payClaim ?? null;
+  const showClaim = realPay && claim && !changing;
+
   const pay = async () => {
     setPaying(true);
     setError(null);
     try {
-      await new Promise((r) => setTimeout(r, 1200)); // feels like a payment app hand-off
+      if (!realPay) await new Promise((r) => setTimeout(r, 1200)); // test mode: feels like a payment app hand-off
       await live.post(`/api/tables/${table}/pay`, { method });
+      setChanging(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Payment failed");
     } finally {
@@ -103,10 +118,17 @@ export function BillScreen({ table, mascotClips }: { table: number; mascotClips:
           </section>
         ) : (
           <>
-            <div className="mt-5 flex items-center gap-2 rounded-2xl bg-butter px-4 py-3 text-[12.5px] font-semibold text-ink/80">
-              <FlaskConical className="size-4 shrink-0" />
-              Test mode — no real charge. Real payments switch on when the restaurant goes live.
-            </div>
+            {realPay ? (
+              <div className="mt-5 flex items-center gap-2 rounded-2xl bg-leaf-50 px-4 py-3 text-[12.5px] font-semibold text-ink/80">
+                <ShieldCheck className="size-4 shrink-0 text-leaf-600" />
+                You pay {view.shop.name} directly — the counter confirms it and your bill turns paid.
+              </div>
+            ) : (
+              <div className="mt-5 flex items-center gap-2 rounded-2xl bg-butter px-4 py-3 text-[12.5px] font-semibold text-ink/80">
+                <FlaskConical className="size-4 shrink-0" />
+                Test mode — no real charge. Real payments switch on when the restaurant goes live.
+              </div>
+            )}
 
             <section className="mt-4 rounded-[28px] bg-surface p-4">
               <h2 className="mb-2 text-[15px] font-bold">Your items</h2>
@@ -155,10 +177,21 @@ export function BillScreen({ table, mascotClips }: { table: number; mascotClips:
               />
             )}
 
+            {showClaim ? (
+              <ClaimCard
+                method={claim.method}
+                total={total}
+                onChange={() => {
+                  setPicked(claim.method);
+                  setChanging(true);
+                }}
+              />
+            ) : (
+            <>
             <section className="mt-5">
               <h2 className="mb-3 text-[17px] font-bold">Pay with</h2>
               <div role="radiogroup" aria-label="Payment method" className="space-y-2.5">
-                {METHODS.map(({ id, label, hint, Icon }) => {
+                {methods.map(({ id, label, hint, Icon }) => {
                   const on = method === id;
                   return (
                     <button
@@ -166,7 +199,7 @@ export function BillScreen({ table, mascotClips }: { table: number; mascotClips:
                       type="button"
                       role="radio"
                       aria-checked={on}
-                      onClick={() => setMethod(id)}
+                      onClick={() => setPicked(id)}
                       className={`flex w-full items-center gap-3 rounded-3xl border-2 p-3 text-left transition-colors ${
                         on ? "border-ink bg-white" : "border-transparent bg-surface"
                       }`}
@@ -176,7 +209,7 @@ export function BillScreen({ table, mascotClips }: { table: number; mascotClips:
                       </span>
                       <span className="flex-1">
                         <span className="block text-[14.5px] font-bold">{label}</span>
-                        <span className="block text-[12px] text-muted">{hint}</span>
+                        <span className="block text-[12px] text-muted">{realPay && id === "card" ? "The waiter brings the card machine" : hint}</span>
                       </span>
                       <span className={`grid size-5 place-items-center rounded-full border-2 ${on ? "border-ink" : "border-ink/20"}`}>
                         {on && <span className="size-2.5 rounded-full bg-ink" />}
@@ -187,21 +220,63 @@ export function BillScreen({ table, mascotClips }: { table: number; mascotClips:
               </div>
             </section>
 
+            {realPay && method === "upi" && upiReady && (
+              <section className="mt-4 rounded-[28px] bg-surface p-4 text-center">
+                <a
+                  href={upiLink(view.payments, total, upiNote)}
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-ink text-[14px] font-bold text-white"
+                >
+                  <ExternalLink className="size-4" /> Open UPI app · {formatINR(total)}
+                </a>
+                <p className="mt-3 text-[11.5px] font-semibold text-muted">or scan from another phone</p>
+                <UpiQr payments={view.payments} amount={total} note={upiNote} className="mx-auto mt-2 size-44" />
+                <p className="mt-2 text-[13px] font-extrabold">{view.payments.payeeName || view.shop.name}</p>
+                <p className="text-[11.5px] font-semibold text-muted">{view.payments.upiId}</p>
+              </section>
+            )}
+
+            {method === "card" && posReady && pos && (
+              <section className="mt-4 flex items-center gap-3 rounded-[24px] bg-surface p-4">
+                <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-leaf-100 text-leaf-600">
+                  <CreditCard className="size-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[13.5px] font-extrabold">
+                    POS connected · {pos.deviceName || posProviderLabel(pos.provider)}
+                  </p>
+                  <p className="text-[11.5px] font-semibold text-muted">
+                    TID {pos.terminalId} · {formatINR(total)} will be collected on the card machine
+                  </p>
+                </div>
+              </section>
+            )}
+
             {error && <p className="mt-3 text-center text-[12.5px] font-semibold text-nonveg">{error}</p>}
 
             <motion.button
               type="button"
               whileTap={{ scale: 0.97 }}
-              disabled={paying}
+              disabled={paying || methods.length === 0}
               onClick={() => void pay()}
               className="mt-5 flex h-14 w-full items-center justify-between rounded-full bg-leaf-500 pr-2 pl-6 text-[15px] font-semibold text-white shadow-lift disabled:opacity-80"
             >
               <span className="flex items-center gap-2">
                 {paying && <Loader2 className="size-5 animate-spin" />}
-                {paying ? "Processing…" : method === "cash" ? "Confirm cash payment" : `Pay with ${METHODS.find((m) => m.id === method)?.label}`}
+                {paying
+                  ? realPay ? "Telling the counter…" : "Processing…"
+                  : realPay
+                    ? method === "upi" ? (upiReady ? "I've paid by UPI" : "Pay by UPI at the counter") : method === "card" ? "Ask for the card machine" : "I'll pay cash"
+                    : method === "cash" ? "Confirm cash payment" : `Pay with ${METHODS.find((m) => m.id === method)?.label}`}
               </span>
               <span className="rounded-full bg-white/20 px-4 py-2.5 text-[14px] font-bold">{formatINR(total, { whole: true })}</span>
             </motion.button>
+            {changing && claim && (
+              <button type="button" onClick={() => setChanging(false)} className="mx-auto mt-3 block text-[12.5px] font-bold text-muted">
+                Keep {claim.method.toUpperCase()}
+              </button>
+            )}
+            </>
+            )}
           </>
         )}
       </main>
@@ -244,7 +319,8 @@ function PaidView({
       </div>
       <h2 className="mt-4 text-[24px] font-extrabold tracking-tight">Paid — thank you!</h2>
       <p className="mt-1 text-[13px] text-muted">
-        {formatINR(payment.amount)} via {payment.method.toUpperCase()} · <span className="font-semibold">test mode, no real charge</span>
+        {formatINR(payment.amount)} via {payment.method.toUpperCase()} ·{" "}
+        <span className="font-semibold">{payment.mode === "counter" ? payModeLabel(payment.mode) : "test mode, no real charge"}</span>
       </p>
 
       <div className="mt-5 space-y-3">
@@ -304,6 +380,30 @@ function PaidView({
       <Link href={`/table/${table}/play`} className="mt-4 inline-block text-[13px] font-semibold text-leaf-600">
         Stay a while — play XO with other tables →
       </Link>
+    </section>
+  );
+}
+
+/** Real payments: the guest told the counter how they're paying; the bill turns paid once staff confirm. */
+function ClaimCard({ method, total, onChange }: { method: PayMethod; total: number; onChange: () => void }) {
+  const text =
+    method === "upi"
+      ? { title: "Checking your UPI payment", body: "The counter is checking the money arrived. Your bill turns paid here in a moment." }
+      : method === "card"
+        ? { title: "The card machine is on its way", body: "A waiter is coming to your table. Your bill turns paid once the card goes through." }
+        : { title: "A waiter is coming for the cash", body: "Hand over the cash at your table. Your bill turns paid once the counter has it." };
+  return (
+    <section className="mt-5 rounded-[28px] bg-surface p-6 text-center">
+      <span className="relative mx-auto grid size-14 place-items-center rounded-full bg-white">
+        <span className="absolute inset-0 animate-ping rounded-full bg-leaf-500/20" />
+        <BellRing className="relative size-6 text-leaf-600" />
+      </span>
+      <p className="mt-4 text-[17px] font-extrabold">{text.title}</p>
+      <p className="mt-1 text-[13px] text-muted">{text.body}</p>
+      <p className="mt-3 text-[22px] font-extrabold tracking-tight">{formatINR(total)}</p>
+      <button type="button" onClick={onChange} className="mt-4 h-10 rounded-full bg-white px-5 text-[13px] font-bold text-ink shadow-xs">
+        Pay a different way
+      </button>
     </section>
   );
 }

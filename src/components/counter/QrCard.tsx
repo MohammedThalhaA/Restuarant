@@ -140,7 +140,15 @@ function Footer({ d, className = "" }: { d: CardData; className?: string }) {
         <>
           <WifiIcon className="size-[1.4em] shrink-0" />
           <span className="truncate">
-            Wi-Fi <b className="font-extrabold">{d.wifi.ssid}</b> · <b className="font-extrabold">{d.wifi.password}</b>
+            Wi-Fi <b className="font-extrabold">{d.wifi.ssid}</b>
+            {d.wifi.password ? (
+              <>
+                {" "}
+                · <b className="font-extrabold">{d.wifi.password}</b>
+              </>
+            ) : (
+              " · no password"
+            )}
           </span>
         </>
       ) : (

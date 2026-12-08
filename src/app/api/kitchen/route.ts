@@ -10,13 +10,13 @@ export const GET = route({ history: true }, async (req: Request) => {
 });
 
 /**
- * Kitchen actions on one kitchen section's part of an order:
- *   { action: "start" | "toggle-item" | "all-ready" | "picked" | "back-to-cooking" | "cancel", roundId, station, itemId? }
+ * Kitchen actions on an order (whole order when `station` is omitted / "all", or one station's dishes):
+ *   { action: "start" | "toggle-item" | "all-ready" | "picked" | "back-to-cooking" | "cancel", roundId, station?, itemId? }
  */
 export const POST = route({ history: true }, async (req: Request) => {
   if (!isStaff(req)) return bad("Staff only", 401);
   const { action, roundId, itemId, station } = await body<{ action?: string; roundId?: string; itemId?: string; station?: string }>(req);
   if (!action || !roundId) return bad("Missing order");
-  if (!station) return bad("Missing kitchen section — reload the page");
-  return attempt(() => kitchenAction(action, roundId, itemId, station)) ?? Response.json(viewKitchen());
+  const section = station && station !== "all" ? station : undefined;
+  return attempt(() => kitchenAction(action, roundId, itemId, section)) ?? Response.json(viewKitchen());
 });

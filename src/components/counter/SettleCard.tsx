@@ -2,11 +2,14 @@
 
 import { motion } from "motion/react";
 import { useState } from "react";
-import { Check, ClipboardEdit, Download, Loader2, Minus, Percent, Plus, Printer, ReceiptText, Sparkles, Trash2, Users, X } from "lucide-react";
+import { Check, ClipboardEdit, CreditCard, Download, Loader2, Minus, Percent, Plus, Printer, QrCode, ReceiptText, Sparkles, Trash2, Users, X } from "lucide-react";
+import { PosCollectModal } from "@/components/PosTerminal";
 import { SplitBillModal } from "@/components/SplitBillModal";
 import { ThermalBillPreview } from "@/components/ThermalBillPreview";
+import { UpiCollectModal } from "@/components/UpiQr";
 import type { CounterRound, CounterTable, PayMethod } from "@/lib/api-types";
 import { formatINR } from "@/lib/order";
+import { canShowUpi, canUsePos, type PaymentSettings } from "@/lib/payments";
 import type { ShopReceiptSettings } from "@/lib/restaurant";
 import { buildThermalBillData, downloadThermalBillPng, printThermalBill, type ThermalBillData } from "@/lib/thermal-bill";
 import { ago, rupees } from "./status";
@@ -17,17 +20,24 @@ const METHODS: { id: PayMethod; label: string }[] = [
   { id: "cash", label: "Cash" },
 ];
 
-/** Bill for the picked table: collect the payment (test mode), then free the table once it's wiped. */
-export function SettleCard({ t, shop, menu, now, onPay, onCleaned, onAction }: {
+/**
+ * Bill for the picked table: collect the payment, then free the table once it's wiped.
+ * Test mode records a demo payment; with real payments on, staff mark it paid once the money is in
+ * (UPI to the shop's UPI ID — shown here as a QR — card machine, or cash).
+ */
+export function SettleCard({ t, shop, payments, menu, now, onPay, onCleaned, onAction }: {
   t: CounterTable | null;
   shop: ShopReceiptSettings;
+  payments: PaymentSettings;
   menu: { id: string; name: string; price: number }[];
   now: number;
   onPay: (table: number, method: PayMethod) => Promise<void>;
   onCleaned: (table: number) => Promise<void>;
   onAction: (payload: Record<string, unknown>, done?: string) => Promise<void>;
 }) {
-  const [method, setMethod] = useState<PayMethod>("upi");
+  const [picked, setPicked] = useState<{ table: number; method: PayMethod } | null>(null);
+  const [upiOpen, setUpiOpen] = useState(false);
+  const [posOpen, setPosOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [billOpen, setBillOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
@@ -52,12 +62,23 @@ export function SettleCard({ t, shop, menu, now, onPay, onCleaned, onAction }: {
         {circle}
         <b className="text-[16px] font-extrabold">{t ? `Table ${t.table} is ${t.status === "seated" ? "looking at the menu" : "free"}` : "Settle a table"}</b>
         <p className="mt-1 text-[12.5px] font-semibold text-white/60">{t ? "Nothing ordered yet." : "Tap a table on the floor to see its bill here."}</p>
-        <p className="mt-auto text-center text-[10.5px] font-semibold text-white/45">Payments here are test mode — no real charge</p>
+        <p className="mt-auto text-center text-[10.5px] font-semibold text-white/45">
+          {payments.live ? "Mark a bill paid once the money is in" : "Payments here are test mode — no real charge"}
+        </p>
       </div>
     );
   }
 
   const paid = Boolean(t.paidAt);
+  // the ways this shop takes money; the guest's own "I'm paying by …" is picked first
+  const methods = METHODS.filter((m) => payments.methods[m.id]);
+  const claimed = t.requests.findLast((r) => r.kind.startsWith("pay-"))?.kind.slice(4) as PayMethod | undefined;
+  const allowed = (m: PayMethod | undefined) => (m && methods.some((x) => x.id === m) ? m : undefined);
+  const method: PayMethod = allowed(picked?.table === t.table ? picked.method : undefined) ?? allowed(claimed) ?? methods[0]?.id ?? "cash";
+  const setMethod = (m: PayMethod) => setPicked({ table: t.table, method: m });
+  const upiQr = payments.live && method === "upi" && canShowUpi(payments);
+  const posReady = payments.live && method === "card" && canUsePos(payments);
+  const modeNote = payments.live ? "" : " · test mode";
   const bill = buildThermalBillData({
     shop,
     table: t.table,
@@ -96,7 +117,13 @@ export function SettleCard({ t, shop, menu, now, onPay, onCleaned, onAction }: {
       <div key={`${t.table}-${paid}`} className="relative flex animate-[rise_.45s_backwards] items-end gap-2">
         <div className="min-w-0">
           <small className="block truncate text-[11px] font-semibold text-white/60">
-            {paid ? `Table ${t.table} paid by ${t.payment?.method.toUpperCase()}` : t.billRequestedAt ? `To collect · asked ${ago(now - t.billRequestedAt)} ago` : `To collect · Table ${t.table}`}
+            {paid
+              ? `Table ${t.table} paid by ${t.payment?.method.toUpperCase()}`
+              : claimed
+                ? `To collect · guest ${claimed === "upi" ? "says paid by UPI" : `paying by ${claimed}`}`
+                : t.billRequestedAt
+                  ? `To collect · asked ${ago(now - t.billRequestedAt)} ago`
+                  : `To collect · Table ${t.table}`}
           </small>
           <b className="block text-[24px] leading-tight font-extrabold tracking-tight">{rupees(paid ? t.payment?.amount ?? t.total : t.total)}</b>
         </div>
@@ -134,13 +161,16 @@ export function SettleCard({ t, shop, menu, now, onPay, onCleaned, onAction }: {
           >
             {busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />} Table wiped — free it
           </button>
-          <p className="mt-1.5 text-center text-[10.5px] font-semibold text-white/45">Paid {ago(now - (t.paidAt ?? now))} ago · {breakdown} · test mode</p>
+          <p className="mt-1.5 text-center text-[10.5px] font-semibold text-white/45">
+            Paid {ago(now - (t.paidAt ?? now))} ago · {breakdown}
+            {t.payment?.mode === "counter" ? "" : " · test mode"}
+          </p>
         </div>
       ) : (
         <div className="relative mt-2.5">
           <div className="flex gap-2">
-            <div className="grid flex-1 grid-cols-3 gap-1 rounded-[14px] bg-white/10 p-1">
-              {METHODS.map((m) => (
+            <div className="grid flex-1 auto-cols-fr grid-flow-col gap-1 rounded-[14px] bg-white/10 p-1">
+              {methods.map((m) => (
                 <button
                   key={m.id}
                   type="button"
@@ -153,20 +183,72 @@ export function SettleCard({ t, shop, menu, now, onPay, onCleaned, onAction }: {
                 </button>
               ))}
             </div>
+            {upiQr && (
+              <button
+                type="button"
+                onClick={() => setUpiOpen(true)}
+                title="Show the UPI QR for this bill"
+                aria-label="Show the UPI QR for this bill"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-[14px] bg-white/10 text-white hover:bg-white/25"
+              >
+                <QrCode className="size-5" />
+              </button>
+            )}
+            {posReady && (
+              <button
+                type="button"
+                onClick={() => setPosOpen(true)}
+                title={`Send to POS (${payments.pos?.deviceName || "EDC"})`}
+                aria-label="Send to POS machine"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-[14px] bg-white/10 text-white hover:bg-white/25"
+              >
+                <CreditCard className="size-5" />
+              </button>
+            )}
             <button
               type="button"
-              disabled={busy}
-              onClick={() => void collectAndShowBill()}
+              disabled={busy || methods.length === 0}
+              onClick={() => (posReady ? setPosOpen(true) : void collectAndShowBill())}
               className="flex h-11 items-center gap-2 rounded-[14px] bg-leaf-500 px-4 text-[14px] font-extrabold text-white hover:bg-leaf-600 hover:shadow-[0_8px_20px_rgb(127_165_58/0.45)] disabled:opacity-60"
             >
-              {busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />} Collect
+              {busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />} {posReady ? "POS" : "Collect"}
             </button>
           </div>
-          <p className="mt-1.5 text-center text-[10.5px] font-semibold text-white/45">{breakdown} · test mode</p>
+          <p className="mt-1.5 text-center text-[10.5px] font-semibold text-white/45">
+            {breakdown}
+            {modeNote}
+          </p>
         </div>
       )}
     </div>
     {billOpen && <ThermalBillModal bill={bill} onClose={() => setBillOpen(false)} />}
+    {upiOpen && !paid && (
+      <UpiCollectModal
+        payments={payments}
+        amount={t.total}
+        note={`${shop.name} · Table ${t.table}`}
+        title={`Table ${t.table} · scan to pay`}
+        onClose={() => setUpiOpen(false)}
+        onPaid={async () => {
+          await onPay(t.table, "upi");
+          setUpiOpen(false);
+          setBillOpen(true);
+        }}
+      />
+    )}
+    {posOpen && !paid && (
+      <PosCollectModal
+        payments={payments}
+        amount={t.total}
+        title={`Table ${t.table} · POS card payment`}
+        onClose={() => setPosOpen(false)}
+        onPaid={async () => {
+          await onPay(t.table, "card");
+          setPosOpen(false);
+          setBillOpen(true);
+        }}
+      />
+    )}
     {ordersOpen && (
       <ManageOrdersModal
         table={t.table}

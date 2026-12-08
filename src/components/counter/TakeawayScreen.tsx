@@ -7,9 +7,12 @@ import { Check, Loader2, Minus, Phone, Plus, ReceiptText, Search, ShoppingBag, S
 import type { PayMethod, TakeawayOrder, TakeawayView } from "@/lib/api-types";
 import { indexMenu, type MenuDish } from "@/lib/menu";
 import { GST_RATE, formatINR } from "@/lib/order";
+import { canShowUpi, canUsePos } from "@/lib/payments";
 import type { ShopReceiptSettings } from "@/lib/restaurant";
 import { buildThermalBillData, type ThermalBillData } from "@/lib/thermal-bill";
 import { useLive, useServerNow } from "@/lib/use-live";
+import { PosCollectModal } from "@/components/PosTerminal";
+import { UpiCollectModal } from "@/components/UpiQr";
 import { PageSkeleton, useCounterSignOut } from "./CounterShell";
 import { ThermalBillModal } from "./SettleCard";
 import { ago, rupees } from "./status";
@@ -44,7 +47,10 @@ const billOf = (o: TakeawayOrder, shop: ShopReceiptSettings): ThermalBillData =>
     payment: o.payment,
   });
 
-/** Counter → Takeaway: a till for parcel orders. Paid first (test mode), then cooked under a daily token. */
+/**
+ * Counter → Takeaway: a till for parcel orders. Paid first, then cooked under a daily token.
+ * Test mode records a demo payment; with real payments on, UPI shows the shop's QR for the exact amount.
+ */
 export function TakeawayScreen() {
   const onSignedOut = useCounterSignOut();
   const live = useLive<TakeawayView>("/api/counter/takeaway", 3000);
@@ -56,7 +62,9 @@ export function TakeawayScreen() {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [note, setNote] = useState("");
-  const [method, setMethod] = useState<PayMethod>("upi");
+  const [picked, setMethod] = useState<PayMethod>("upi");
+  const [upiOpen, setUpiOpen] = useState(false);
+  const [posOpen, setPosOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [bill, setBill] = useState<ThermalBillData | null>(null);
@@ -103,6 +111,12 @@ export function TakeawayScreen() {
   const total = Math.round((subtotal + gst) * 100) / 100;
   const blocked = lines.find((l) => soldOut.has(l.d.id));
 
+  // only the ways this shop takes money; real UPI shows the shop's QR before the order goes in
+  const methods = METHODS.filter((m) => v.payments.methods[m.id]);
+  const method = methods.some((m) => m.id === picked) ? picked : (methods[0]?.id ?? "cash");
+  const upiQr = v.payments.live && method === "upi" && canShowUpi(v.payments);
+  const posReady = v.payments.live && method === "card" && canUsePos(v.payments);
+
   const today = v.orders;
   const sales = today.reduce((s, o) => s + o.payment.amount, 0);
 
@@ -116,7 +130,9 @@ export function TakeawayScreen() {
       setPhone("");
       setNote("");
       setBill(billOf(o, res.shop));
-      setToast(`Token #${o.token} sent to the kitchen · paid by ${o.payment.method.toUpperCase()} (test mode)`);
+      setUpiOpen(false);
+      setPosOpen(false);
+      setToast(`Token #${o.token} sent to the kitchen · paid by ${o.payment.method.toUpperCase()}${o.payment.mode === "test" ? " (test mode)" : ""}`);
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Something went wrong");
     } finally {
@@ -272,8 +288,8 @@ export function TakeawayScreen() {
                   <span className="block">GST 5% {formatINR(gst)}</span>
                 </div>
               </div>
-              <div className="relative mt-3 grid grid-cols-3 gap-1 rounded-[14px] bg-white/10 p-1">
-                {METHODS.map((m) => (
+              <div className="relative mt-3 grid auto-cols-fr grid-flow-col gap-1 rounded-[14px] bg-white/10 p-1">
+                {methods.map((m) => (
                   <button
                     key={m.id}
                     type="button"
@@ -288,14 +304,22 @@ export function TakeawayScreen() {
               </div>
               <button
                 type="button"
-                disabled={busy || items === 0 || Boolean(blocked)}
-                onClick={() => void place()}
+                disabled={busy || items === 0 || Boolean(blocked) || methods.length === 0}
+                onClick={() => (upiQr ? setUpiOpen(true) : posReady ? setPosOpen(true) : void place())}
                 className="relative mt-2.5 flex h-12 w-full items-center justify-center gap-2 rounded-[14px] bg-leaf-500 text-[14.5px] font-extrabold text-white hover:bg-leaf-600 hover:shadow-[0_8px_20px_rgb(127_165_58/0.45)] disabled:opacity-50 disabled:hover:bg-leaf-500 disabled:hover:shadow-none"
               >
                 {busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" strokeWidth={3} />}
-                {items ? `Collect ${formatINR(total)} & send to kitchen` : "Add dishes to bill"}
+                {items
+                  ? upiQr
+                    ? `Show UPI QR · ${formatINR(total)}`
+                    : posReady
+                      ? `Send ${formatINR(total)} to POS`
+                      : `Collect ${formatINR(total)} & send to kitchen`
+                  : "Add dishes to bill"}
               </button>
-              <p className="relative mt-1.5 text-center text-[10.5px] font-semibold text-white/45">Test mode — no real charge · the bill shows Token #{v.nextToken}</p>
+              <p className="relative mt-1.5 text-center text-[10.5px] font-semibold text-white/45">
+                {v.payments.live ? "Collect once the money is in" : "Test mode — no real charge"} · the bill shows Token #{v.nextToken}
+              </p>
             </div>
           </aside>
         </section>
@@ -316,6 +340,25 @@ export function TakeawayScreen() {
       </AnimatePresence>
 
       {bill && <ThermalBillModal bill={bill} onClose={() => setBill(null)} />}
+      {upiOpen && items > 0 && (
+        <UpiCollectModal
+          payments={v.payments}
+          amount={total}
+          note={`${v.shop.name} · Takeaway #${v.nextToken}`}
+          title={`Takeaway #${v.nextToken} · scan to pay`}
+          onClose={() => setUpiOpen(false)}
+          onPaid={place}
+        />
+      )}
+      {posOpen && items > 0 && (
+        <PosCollectModal
+          payments={v.payments}
+          amount={total}
+          title={`Takeaway #${v.nextToken} · POS card payment`}
+          onClose={() => setPosOpen(false)}
+          onPaid={place}
+        />
+      )}
     </>
   );
 }

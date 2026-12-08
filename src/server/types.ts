@@ -8,6 +8,7 @@ import type { Board, GameKind } from "@/lib/games-rules";
 import type { FloorRoom, Turn } from "@/lib/layout";
 import type { Category, MenuItem } from "@/lib/menu";
 import type { Station } from "@/lib/stations";
+import type { PayMode, PaymentSettings } from "@/lib/payments";
 
 export interface StoredItem {
   id: string;
@@ -52,7 +53,7 @@ export interface StoredTable {
   rounds: StoredRound[];
   billRequestedAt: number | null;
   paidAt: number | null;
-  payment: { method: PayMethod; amount: number; mode: "test" } | null;
+  payment: { method: PayMethod; amount: number; mode: PayMode } | null;
   discount?: { type: "percent" | "flat"; value: number; reason?: string } | null;
   rating: { stars: number; comment: string } | null;
   requests: StoredRequest[];
@@ -134,7 +135,16 @@ export interface State {
   soldOut: string[];
   tableConfig: TableConfig[];
   /** address printed in every QR; null = whatever address the counter is opened on */
-  settings: { baseUrl: string | null; receipt: Partial<ShopReceiptSettings> | null; rooms: FloorRoom[] | null; stations: Station[] | null };
+  settings: {
+    baseUrl: string | null;
+    receipt: Partial<ShopReceiptSettings> | null;
+    rooms: FloorRoom[] | null;
+    stations: Station[] | null;
+    /** guest Wi-Fi (null = the starting values from the environment) */
+    wifi: { ssid: string; password: string; show: boolean } | null;
+    /** how the shop takes payments (null = test mode) */
+    payments: PaymentSettings | null;
+  };
   /** the live menu (edited on the counter's Menu page) */
   menu: StoredCategory[];
   /** table → last time a guest phone had its menu open */

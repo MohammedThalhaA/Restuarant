@@ -22,8 +22,15 @@ export const REQUEST_LABEL: Record<string, string> = {
   tissues: "Wants tissues",
   chutney: "Wants more chutney",
   clean: "Wants the table wiped",
+  // real payments: the guest tells the counter how they're paying
+  "pay-upi": "Says they paid by UPI — check your UPI app, then collect",
+  "pay-card": "Wants to pay by card — take the card machine",
+  "pay-cash": "Wants to pay cash",
 };
 export const requestLabel = (kind: string) => REQUEST_LABEL[kind] ?? `Wants ${kind}`;
+
+/** "Says they paid by UPI" → "says they paid by UPI" (keeps UPI in capitals). */
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 export const rupees = (n: number) => formatINR(n, { whole: true });
 
@@ -58,7 +65,7 @@ export function attentionOf(v: CounterView | null, now: number): Attention[] {
       out.push({ key: `bill-${t.table}-${t.billRequestedAt}`, table: t.table, at: t.billRequestedAt, kind: "bill", title: `Table ${t.table} wants the bill`, detail: `${rupees(t.total)} · waiting ${ago(now - t.billRequestedAt)}` });
     }
     for (const r of t.requests) {
-      out.push({ key: `req-${t.table}-${r.at}`, table: t.table, at: r.at, kind: "request", title: `Table ${t.table}: ${requestLabel(r.kind).toLowerCase()}`, detail: ago(now - r.at), ref: r.at });
+      out.push({ key: `req-${t.table}-${r.at}`, table: t.table, at: r.at, kind: "request", title: `Table ${t.table}: ${lowerFirst(requestLabel(r.kind))}`, detail: ago(now - r.at), ref: r.at });
     }
     for (const id of t.readyRounds) {
       // each kitchen section's part comes out on its own: say which dishes are waiting, and where

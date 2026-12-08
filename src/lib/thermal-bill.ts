@@ -2,6 +2,12 @@ import type { BillDiscount, PayMethod } from "./api-types";
 import { GST_RATE } from "./order";
 import type { ShopReceiptSettings } from "./restaurant";
 
+// The restaurant bill, laid out like an 80 mm thermal receipt from a billing counter:
+// shop header → bill no. / order type → table, customer, date → item table → tax block →
+// big TOTAL → item / quantity count → payment line → thank-you footer.
+// One layout, three outputs: the on-screen preview and the print window share `thermalBillHtml`,
+// and the PNG download draws the same layout on a canvas (576 px = 80 mm paper at 203 dpi).
+
 export interface ThermalBillLine {
   name: string;
   qty: number;
@@ -14,6 +20,8 @@ export interface ThermalBillData {
   billNo: string;
   dateStr: string;
   timeStr: string;
+  /** "08/12/2026, 10:39 am" — the receipt's date line */
+  dateTime: string;
   orderType: string;
   tableNo: string;
   tokenNo: string;
@@ -31,7 +39,10 @@ export interface ThermalBillData {
   fileName: string;
 }
 
-const fmtMoney = (n: number) => `₹${n.toFixed(2)}`;
+/** Amounts print as plain numbers ("142.86"), like a billing printer — no ₹ glyph needed. */
+const amt = (n: number) => n.toFixed(2);
+const halfRate = () => `${((GST_RATE * 100) / 2).toFixed(2)}%`;
+const LOGO_PATH = "M7 4v14M4 4v5h6V4M15 4v14M15 4c4 1 5 5 2 8M4 19c5 3 11 3 16 0";
 
 export function buildThermalBillData(input: {
   shop: ShopReceiptSettings;
@@ -62,6 +73,10 @@ export function buildThermalBillData(input: {
 
   const dateStr = d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
   const timeStr = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+  const h = d.getHours();
+  const dateTime =
+    `${String(d.getDate()).padStart(2, "0")}/${mm}/${d.getFullYear()}, ` +
+    `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
 
   const cgst = Math.round((input.gst / 2) * 100) / 100;
   const sgst = Math.round((input.gst - cgst) * 100) / 100;
@@ -72,6 +87,7 @@ export function buildThermalBillData(input: {
     billNo: `${prefix}/${yy}-${mm}/${code}`,
     dateStr,
     timeStr,
+    dateTime,
     orderType: takeaway ? "Takeaway" : "Dine In",
     tableNo,
     tokenNo,
@@ -95,451 +111,331 @@ export function buildThermalBillData(input: {
   };
 }
 
-/** Renders the thermal receipt onto a crisp 2x canvas and downloads it as a PNG image. */
-export function downloadThermalBillPng(bill: ThermalBillData) {
-  const W = 720;
-  const PAD = 48;
-  const CW = W - PAD * 2;
-  const MONO = '"Courier New", ui-monospace, SFMono-Regular, Menlo, monospace';
-  const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+/* ------------------------------------------------------------------ */
+/* The receipt's rows, shared by every output                          */
+/* ------------------------------------------------------------------ */
 
-  const addressLines = bill.shop.address
+const addressOf = (bill: ThermalBillData) =>
+  bill.shop.address
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean);
 
-  // Measure dynamic height first
-  let H = 190; // logo + name
-  if (bill.shop.tagline) H += 48;
-  H += addressLines.length * 26;
-  if (bill.shop.phone) H += 26;
-  if (bill.shop.gstin) H += 42;
-  H += 36; // divider
-  H += 6 * 34; // 6 meta rows
-  H += 40; // divider
-  H += 44; // items header
-  H += bill.lines.length * 52; // item rows
-  H += 32; // divider
-  H += 3 * 36; // subtotal, cgst, sgst
-  if (bill.serviceCharge > 0) H += 36;
-  if (bill.discount && bill.discount.amount > 0) H += 36;
-  H += 92; // grand total box
-  H += 32; // divider
-  H += 36; // customer name
-  H += 32; // divider
-  H += 72; // payment status + mode
-  H += 136; // thank you footer
+const isTakeaway = (bill: ThermalBillData) => bill.orderType === "Takeaway";
 
-  const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+/** Table / token line: "Table # : 5" or "Token # : 12". */
+const placeOf = (bill: ThermalBillData): [string, string] =>
+  isTakeaway(bill) ? ["Token #", bill.tokenNo.replace(/^#/, "")] : ["Table #", String(Number(bill.tableNo.replace(/\D/g, "")) || bill.tableNo)];
 
-  // White thermal paper background
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = "#141414";
-  ctx.strokeStyle = "#141414";
-
-  let y = 44;
-
-  // Top square logo icon
-  const boxSize = 72;
-  const boxX = (W - boxSize) / 2;
-  ctx.lineWidth = 3.5;
-  ctx.strokeRect(boxX, y, boxSize, boxSize);
-  // Fork & knife/plate emblem inside square
-  ctx.lineWidth = 3;
-  ctx.lineCap = "round";
-  const cx = W / 2;
-  const cy = y + boxSize / 2;
-  // Fork
-  ctx.beginPath();
-  ctx.moveTo(cx - 12, cy - 16);
-  ctx.lineTo(cx - 12, cy + 14);
-  ctx.moveTo(cx - 18, cy - 16);
-  ctx.lineTo(cx - 18, cy - 4);
-  ctx.lineTo(cx - 6, cy - 4);
-  ctx.lineTo(cx - 6, cy - 16);
-  // Knife/ladle arc
-  ctx.moveTo(cx + 8, cy - 16);
-  ctx.lineTo(cx + 8, cy + 14);
-  ctx.moveTo(cx + 8, cy - 16);
-  ctx.quadraticCurveTo(cx + 22, cy - 12, cx + 14, cy + 2);
-  // Base curve
-  ctx.moveTo(cx - 18, cy + 17);
-  ctx.quadraticCurveTo(cx, cy + 24, cx + 18, cy + 17);
-  ctx.stroke();
-
-  y += boxSize + 44;
-
-  // Restaurant Name
-  ctx.textAlign = "center";
-  ctx.font = `800 32px ${MONO}`;
-  ctx.fillText(bill.shop.name.toUpperCase(), cx, y, CW);
-  y += 34;
-
-  // Tagline with side lines
-  if (bill.shop.tagline) {
-    ctx.font = `700 17px ${MONO}`;
-    const tag = bill.shop.tagline.toUpperCase();
-    ctx.fillText(tag, cx, y, CW - 140);
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(PAD, y - 6);
-    ctx.lineTo(PAD + 60, y - 6);
-    ctx.moveTo(W - PAD - 60, y - 6);
-    ctx.lineTo(W - PAD, y - 6);
-    ctx.stroke();
-    y += 38;
-  } else {
-    y += 10;
-  }
-
-  // Address & Phone
-  ctx.font = `500 18px ${MONO}`;
-  ctx.fillStyle = "#333333";
-  for (const line of addressLines) {
-    ctx.fillText(line, cx, y, CW);
-    y += 26;
-  }
-  if (bill.shop.phone) {
-    ctx.fillText(`Ph: ${bill.shop.phone}`, cx, y, CW);
-    y += 26;
-  }
-  ctx.fillStyle = "#141414";
-
-  // GSTIN
-  if (bill.shop.gstin) {
-    y += 10;
-    ctx.font = `700 19px ${MONO}`;
-    ctx.fillText(`GSTIN: ${bill.shop.gstin.toUpperCase()}`, cx, y, CW);
-    y += 32;
-  }
-
-  const dashedLine = (yy: number, color = "#999999") => {
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([6, 6]);
-    ctx.beginPath();
-    ctx.moveTo(PAD, yy);
-    ctx.lineTo(W - PAD, yy);
-    ctx.stroke();
-    ctx.restore();
-  };
-
-  y += 10;
-  dashedLine(y);
-  y += 32;
-
-  // Meta rows
-  const metaRows: [string, string][] = [
-    ["Bill No.", bill.billNo],
-    ["Date", bill.dateStr],
-    ["Time", bill.timeStr],
-    ["Order Type", bill.orderType],
-    ["Table No.", bill.tableNo],
-    ["Token No.", bill.tokenNo],
+/** SUB TOTAL, CGST, SGST, service charge, discount. */
+function taxRows(bill: ThermalBillData): [string, string][] {
+  const rows: [string, string][] = [
+    ["SUB TOTAL", amt(bill.subtotal)],
+    [`CGST:${halfRate()}`, amt(bill.cgst)],
+    [`SGST:${halfRate()}`, amt(bill.sgst)],
   ];
-  for (const [label, val] of metaRows) {
-    ctx.textAlign = "left";
-    ctx.font = `700 18px ${MONO}`;
-    ctx.fillText(label, PAD, y);
-    ctx.fillText(":", PAD + 200, y);
-    ctx.textAlign = "right";
-    ctx.font = `500 18px ${MONO}`;
-    ctx.fillText(val, W - PAD, y);
-    y += 34;
-  }
-
-  y += 4;
-  dashedLine(y);
-  y += 34;
-
-  // Items header
-  const colQty = W - PAD - 230;
-  const colUnit = W - PAD - 125;
-  ctx.font = `800 17px ${MONO}`;
-  ctx.textAlign = "left";
-  ctx.fillText("ITEM", PAD, y);
-  ctx.textAlign = "right";
-  ctx.fillText("QTY", colQty, y);
-  ctx.fillText("UNIT", colUnit, y);
-  ctx.fillText("TOTAL", W - PAD, y);
-  y += 12;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(PAD, y);
-  ctx.lineTo(W - PAD, y);
-  ctx.stroke();
-  y += 30;
-
-  // Item rows
-  bill.lines.forEach((item, idx) => {
-    ctx.textAlign = "left";
-    ctx.font = `700 18px ${MONO}`;
-    const label = `${idx + 1}. ${item.name}`;
-    ctx.fillText(label.length > 24 ? `${label.slice(0, 23)}…` : label, PAD, y);
-    ctx.textAlign = "right";
-    ctx.font = `500 18px ${MONO}`;
-    ctx.fillText(String(item.qty), colQty, y);
-    ctx.fillText(fmtMoney(item.unitPrice), colUnit, y);
-    ctx.font = `700 18px ${MONO}`;
-    ctx.fillText(fmtMoney(item.total), W - PAD, y);
-    y += 20;
-    if (idx < bill.lines.length - 1) {
-      dashedLine(y, "#cccccc");
-    }
-    y += 32;
-  });
-
-  dashedLine(y);
-  y += 34;
-
-  // Totals
-  const halfRate = ((GST_RATE * 100) / 2).toFixed(1);
-  const totals: [string, string][] = [
-    ["SUBTOTAL", fmtMoney(bill.subtotal)],
-    [`CGST (${halfRate}%)`, fmtMoney(bill.cgst)],
-    [`SGST (${halfRate}%)`, fmtMoney(bill.sgst)],
-  ];
-  if (bill.serviceCharge > 0) totals.push([`SERVICE CHG (${bill.serviceChargePct}%)`, fmtMoney(bill.serviceCharge)]);
+  if (bill.serviceCharge > 0) rows.push([`SERVICE CHG:${bill.serviceChargePct}%`, amt(bill.serviceCharge)]);
   if (bill.discount && bill.discount.amount > 0) {
-    const lbl = bill.discount.type === "percent" ? `DISCOUNT (${bill.discount.value}%)` : "DISCOUNT";
-    totals.push([lbl, `-${fmtMoney(bill.discount.amount)}`]);
+    rows.push([bill.discount.type === "percent" ? `DISCOUNT:${bill.discount.value}%` : "DISCOUNT", `-${amt(bill.discount.amount)}`]);
   }
-  for (const [k, v] of totals) {
-    ctx.textAlign = "left";
-    ctx.font = `500 19px ${MONO}`;
-    ctx.fillText(k, PAD, y);
-    ctx.textAlign = "right";
-    ctx.fillText(v, W - PAD, y);
-    y += 36;
-  }
+  return rows;
+}
 
-  // Grand total thick lines
-  y += 2;
-  ctx.lineWidth = 3.5;
-  ctx.beginPath();
-  ctx.moveTo(PAD, y);
-  ctx.lineTo(W - PAD, y);
-  ctx.stroke();
-  y += 42;
+const countLine = (bill: ThermalBillData) =>
+  `Total Items - ${bill.lines.length}, No of Quantity - ${bill.lines.reduce((n, l) => n + l.qty, 0)}`;
 
-  ctx.textAlign = "left";
-  ctx.font = `800 26px ${MONO}`;
-  ctx.fillText("GRAND TOTAL", PAD, y);
-  ctx.textAlign = "right";
-  ctx.font = `800 32px ${MONO}`;
-  ctx.fillText(fmtMoney(bill.grandTotal), W - PAD, y);
-  y += 22;
+/** "Paid by UPI : Rs 150.00" once paid, else "Amount To Be Paid : Rs 150.00". */
+const amountLine = (bill: ThermalBillData) =>
+  bill.paid ? `Paid by ${bill.paymentMode} : Rs ${amt(bill.grandTotal)}` : `Amount To Be Paid : Rs ${amt(bill.grandTotal)}`;
 
-  ctx.lineWidth = 3.5;
-  ctx.beginPath();
-  ctx.moveTo(PAD, y);
-  ctx.lineTo(W - PAD, y);
-  ctx.stroke();
-  y += 26;
+const FOOTER = ["THANK YOU, VISIT AGAIN...!!!"];
 
-  dashedLine(y);
-  y += 34;
+/* ------------------------------------------------------------------ */
+/* HTML: on-screen preview + print window                              */
+/* ------------------------------------------------------------------ */
 
-  // Customer Name
-  ctx.textAlign = "left";
-  ctx.font = `700 18px ${MONO}`;
-  ctx.fillText("Customer Name", PAD, y);
-  ctx.fillText(":", PAD + 200, y);
-  ctx.textAlign = "right";
-  ctx.font = `500 18px ${MONO}`;
-  ctx.fillText(bill.customerName, W - PAD, y);
-  y += 26;
+/** Styles for `thermalBillHtml`, scoped under `.tb`. */
+export const THERMAL_BILL_CSS = `
+.tb{width:100%;font-family:"Courier New",ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.4;color:#141414;background:#fff;text-align:left}
+.tb *{box-sizing:border-box;margin:0;padding:0}
+.tb-c{text-align:center}
+.tb-logo{width:34px;height:34px;border:2px solid #141414;margin:0 auto 6px;display:grid;place-items:center}
+.tb-name{font-size:21px;font-weight:800;letter-spacing:2px;line-height:1.15;text-transform:uppercase}
+.tb-tag{font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;margin-top:2px}
+.tb-addr{font-size:11.5px;margin-top:3px}
+.tb-phone{font-size:15px;font-weight:700;margin-top:4px}
+.tb-ids{font-size:11.5px;margin-top:2px}
+.tb-billno{font-size:15px;font-weight:800;margin-top:8px}
+.tb-type{font-size:15px;font-weight:800;letter-spacing:1px;text-transform:uppercase}
+.tb-row{display:flex;justify-content:space-between;gap:8px}
+.tb-meta{margin-top:8px;font-size:12px}
+.tb-dash{border-top:1.5px dashed #141414;margin:6px 0}
+.tb-items{width:100%;border-collapse:collapse;font-size:12px}
+.tb-items th{font-weight:700;text-align:right;padding:0 0 0 10px;white-space:nowrap}
+.tb-items td{text-align:right;padding:2px 0 2px 10px;vertical-align:top;white-space:nowrap}
+.tb-items th:first-child,.tb-items td:first-child{text-align:left;padding-left:0;white-space:normal;width:100%}
+.tb-items thead tr{border-bottom:1.5px dashed #141414}
+.tb-items thead th{padding-bottom:5px}
+.tb-items tbody tr:first-child td{padding-top:6px}
+.tb-tax{margin-left:36%;font-size:12px}
+.tb-total{display:flex;justify-content:space-between;align-items:baseline;font-weight:800;padding:2px 10%;font-size:19px;letter-spacing:1px}
+.tb-count{text-align:center;font-size:12px}
+.tb-foot{text-align:center;font-size:12px;margin-top:6px}
+.tb-amt{text-align:center;font-size:12.5px;font-weight:700;margin-top:8px}
+`;
 
-  dashedLine(y);
-  y += 34;
+/** The receipt as HTML (all text escaped). Wrap it in an element that has THERMAL_BILL_CSS. */
+export function thermalBillHtml(bill: ThermalBillData) {
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  const shop = bill.shop;
+  const [placeLbl, placeVal] = placeOf(bill);
+  const row = (l: string, r: string, cls = "tb-row") => `<div class="${cls}"><span>${l}</span><span>${r}</span></div>`;
 
-  // Payment Status & Mode
-  ctx.textAlign = "left";
-  ctx.font = `500 18px ${MONO}`;
-  ctx.fillText("Payment Status", PAD, y);
-  ctx.textAlign = "right";
-  ctx.font = `800 18px ${MONO}`;
-  ctx.fillText(bill.paid ? "PAID" : "PENDING", W - PAD, y);
-  y += 18;
-  dashedLine(y, "#cccccc");
-  y += 30;
-
-  ctx.textAlign = "left";
-  ctx.font = `500 18px ${MONO}`;
-  ctx.fillText("Payment Mode", PAD, y);
-  ctx.textAlign = "right";
-  ctx.font = `800 18px ${MONO}`;
-  ctx.fillText(bill.paymentMode, W - PAD, y);
-  y += 46;
-
-  // Footer (single Thank You / Visit Again)
-  ctx.textAlign = "center";
-  ctx.font = `700 18px ${SANS}`;
-  ctx.fillText("★", cx, y + 6);
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(cx - 120, y);
-  ctx.lineTo(cx - 24, y);
-  ctx.moveTo(cx + 24, y);
-  ctx.lineTo(cx + 120, y);
-  ctx.stroke();
-  y += 42;
-
-  ctx.font = `800 24px ${MONO}`;
-  ctx.fillText("THANK YOU", cx, y);
-  y += 30;
-
-  ctx.font = `italic 20px Georgia, serif`;
-  ctx.fillText("Visit Again!", cx, y);
-
-  const link = document.createElement("a");
-  link.download = bill.fileName;
-  link.href = canvas.toDataURL("image/png");
-  link.click();
+  return `<div class="tb">
+  <div class="tb-c">
+    <div class="tb-logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#141414" stroke-width="2" stroke-linecap="round"><path d="${LOGO_PATH}"/></svg></div>
+    <div class="tb-name">${esc(shop.name)}</div>
+    ${shop.tagline ? `<div class="tb-tag">${esc(shop.tagline)}</div>` : ""}
+    ${addressOf(bill).length ? `<div class="tb-addr">${addressOf(bill).map((l) => `<div>${esc(l)}</div>`).join("")}</div>` : ""}
+    ${shop.phone ? `<div class="tb-phone">Phone: ${esc(shop.phone)}</div>` : ""}
+    ${shop.gstin ? `<div class="tb-ids">GSTIN : ${esc(shop.gstin.toUpperCase())}</div>` : ""}
+    ${shop.fssai ? `<div class="tb-ids">FSSAI Lic : ${esc(shop.fssai)}</div>` : ""}
+    <div class="tb-billno">BILL NO : ${esc(bill.billNo)}</div>
+    <div class="tb-type">${esc(bill.orderType)}</div>
+  </div>
+  <div class="tb-meta">
+    ${row(`Customer : ${esc(bill.customerName)}`, `${placeLbl} : ${esc(placeVal)}`)}
+    <div>Date : ${esc(bill.dateTime)}</div>
+  </div>
+  <div class="tb-dash"></div>
+  <table class="tb-items">
+    <thead><tr><th>Item Name</th><th>Price</th><th>QTY</th><th>SUB</th></tr></thead>
+    <tbody>${bill.lines
+      .map((l) => `<tr><td>${esc(l.name)}</td><td>${amt(l.unitPrice)}</td><td>${l.qty}</td><td>${amt(l.total)}</td></tr>`)
+      .join("")}</tbody>
+  </table>
+  <div class="tb-dash"></div>
+  <div class="tb-tax">${taxRows(bill).map(([k, v]) => row(esc(k), v)).join("")}</div>
+  <div class="tb-dash"></div>
+  ${row("TOTAL Rs", amt(bill.grandTotal), "tb-total")}
+  <div class="tb-dash"></div>
+  <div class="tb-count">${countLine(bill)}</div>
+  <div class="tb-dash"></div>
+  <div class="tb-foot">${FOOTER.map((l) => `<div>${l}</div>`).join("")}</div>
+  <div class="tb-amt">${esc(amountLine(bill))}</div>
+</div>`;
 }
 
 /** Opens an 80mm thermal-formatted print window and prints immediately. */
 export function printThermalBill(bill: ThermalBillData) {
   const w = window.open("", "_blank", "width=380,height=720");
   if (!w) return;
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-  const halfRate = ((GST_RATE * 100) / 2).toFixed(1);
-  const addressHtml = bill.shop.address
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((line) => `<div>${esc(line)}</div>`)
-    .join("");
-
-  const rowsHtml = bill.lines
-    .map(
-      (l, i) => `
-      <tr class="item-row">
-        <td>${i + 1}. ${esc(l.name)}</td>
-        <td class="r">${l.qty}</td>
-        <td class="r">${fmtMoney(l.unitPrice)}</td>
-        <td class="r bold">${fmtMoney(l.total)}</td>
-      </tr>`,
-    )
-    .join("");
-
+  const title = bill.billNo.replace(/[&<>"]/g, "");
   w.document.write(`<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
-<title>${esc(bill.billNo)}</title>
+<title>${title}</title>
 <style>
-  @page { size: 80mm auto; margin: 4mm; }
-  * { box-sizing: border-box; }
-  body {
-    width: 72mm;
-    margin: 0 auto;
-    padding: 8px 4px;
-    font-family: "Courier New", ui-monospace, Menlo, monospace;
-    font-size: 11px;
-    color: #141414;
-    background: #fff;
-  }
-  .c { text-align: center; }
-  .r { text-align: right; }
-  .bold { font-weight: 700; }
-  .logo {
-    width: 38px; height: 38px;
-    border: 2px solid #141414;
-    margin: 0 auto 10px;
-    display: grid; place-items: center;
-  }
-  h1 { font-size: 17px; letter-spacing: 1px; margin: 0 0 6px; font-weight: 800; text-transform: uppercase; }
-  .tagline { display: flex; align-items: center; gap: 8px; font-size: 9px; font-weight: 700; letter-spacing: .5px; margin-bottom: 8px; text-transform: uppercase; }
-  .tagline span { flex: 1; height: 1px; background: #141414; }
-  .addr { font-size: 10px; color: #333; line-height: 1.45; }
-  .gstin { font-weight: 700; margin-top: 6px; font-size: 10.5px; }
-  .dash { border-top: 1px dashed #999; margin: 10px 0; }
-  table { width: 100%; border-collapse: collapse; }
-  .meta td { padding: 2px 0; font-size: 10.5px; }
-  .meta td:first-child { font-weight: 700; width: 38%; }
-  .meta td:nth-child(2) { width: 6%; }
-  .meta td:last-child { text-align: right; }
-  .items th { font-size: 10px; text-align: left; padding-bottom: 5px; border-bottom: 1.5px solid #141414; }
-  .items th.r { text-align: right; }
-  .item-row td { padding: 6px 0; border-bottom: 1px dashed #ccc; font-size: 10.5px; vertical-align: top; }
-  .item-row:last-child td { border-bottom: none; }
-  .totals td { padding: 3px 0; font-size: 11px; }
-  .grand { border-top: 2px solid #141414; border-bottom: 2px solid #141414; margin: 6px 0; padding: 6px 0; display: flex; justify-content: space-between; align-items: baseline; font-weight: 800; }
-  .grand .lbl { font-size: 13px; }
-  .grand .amt { font-size: 17px; }
-  .pay-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 10.5px; }
-  .pay-row + .pay-row { border-top: 1px dashed #ccc; }
-  .star { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 10px 0; }
-  .star span { width: 42px; height: 1px; background: #141414; }
-  .ty { font-size: 14px; font-weight: 800; letter-spacing: 1px; }
-  .visit { font-family: Georgia, serif; font-style: italic; font-size: 12px; margin-top: 2px; }
+  @page { size: 80mm auto; margin: 3mm; }
+  body { width: 74mm; margin: 0 auto; padding: 6px 2px; background: #fff; }
+  ${THERMAL_BILL_CSS}
 </style>
 </head>
 <body>
-  <div class="c">
-    <div class="logo">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#141414" stroke-width="2" stroke-linecap="round">
-        <path d="M7 4v14M4 4v5h6V4M15 4v14M15 4c4 1 5 5 2 8M4 19c5 3 11 3 16 0" />
-      </svg>
-    </div>
-    <h1>${esc(bill.shop.name)}</h1>
-    ${bill.shop.tagline ? `<div class="tagline"><span></span>${esc(bill.shop.tagline)}<span></span></div>` : ""}
-    <div class="addr">${addressHtml}${bill.shop.phone ? `<div>Ph: ${esc(bill.shop.phone)}</div>` : ""}</div>
-    ${bill.shop.gstin ? `<div class="gstin">GSTIN: ${esc(bill.shop.gstin.toUpperCase())}</div>` : ""}
-  </div>
-
-  <div class="dash"></div>
-  <table class="meta">
-    <tr><td>Bill No.</td><td>:</td><td>${esc(bill.billNo)}</td></tr>
-    <tr><td>Date</td><td>:</td><td>${esc(bill.dateStr)}</td></tr>
-    <tr><td>Time</td><td>:</td><td>${esc(bill.timeStr)}</td></tr>
-    <tr><td>Order Type</td><td>:</td><td>${esc(bill.orderType)}</td></tr>
-    <tr><td>Table No.</td><td>:</td><td>${esc(bill.tableNo)}</td></tr>
-    <tr><td>Token No.</td><td>:</td><td>${esc(bill.tokenNo)}</td></tr>
-  </table>
-
-  <div class="dash"></div>
-  <table class="items">
-    <thead>
-      <tr><th>ITEM</th><th class="r">QTY</th><th class="r">UNIT</th><th class="r">TOTAL</th></tr>
-    </thead>
-    <tbody>${rowsHtml}</tbody>
-  </table>
-
-  <div class="dash"></div>
-  <table class="totals">
-    <tr><td>SUBTOTAL</td><td class="r">${fmtMoney(bill.subtotal)}</td></tr>
-    <tr><td>CGST (${halfRate}%)</td><td class="r">${fmtMoney(bill.cgst)}</td></tr>
-    <tr><td>SGST (${halfRate}%)</td><td class="r">${fmtMoney(bill.sgst)}</td></tr>
-    ${bill.serviceCharge > 0 ? `<tr><td>SERVICE CHG (${bill.serviceChargePct}%)</td><td class="r">${fmtMoney(bill.serviceCharge)}</td></tr>` : ""}
-    ${bill.discount && bill.discount.amount > 0 ? `<tr><td>DISCOUNT${bill.discount.type === "percent" ? ` (${bill.discount.value}%)` : ""}</td><td class="r">-${fmtMoney(bill.discount.amount)}</td></tr>` : ""}
-  </table>
-
-  <div class="grand"><span class="lbl">GRAND TOTAL</span><span class="amt">${fmtMoney(bill.grandTotal)}</span></div>
-
-  <div class="dash"></div>
-  <table class="meta">
-    <tr><td>Customer Name</td><td>:</td><td>${esc(bill.customerName)}</td></tr>
-  </table>
-
-  <div class="dash"></div>
-  <div class="pay-row"><span>Payment Status</span><span class="bold">${bill.paid ? "PAID" : "PENDING"}</span></div>
-  <div class="pay-row"><span>Payment Mode</span><span class="bold">${esc(bill.paymentMode)}</span></div>
-
-  <div class="c" style="margin-top:14px">
-    <div class="star"><span></span>★<span></span></div>
-    <div class="ty">THANK YOU</div>
-    <div class="visit">Visit Again!</div>
-  </div>
-  <script>print();setTimeout(()=>close(),350)</script>
+${thermalBillHtml(bill)}
+<script>print();setTimeout(()=>close(),350)</script>
 </body>
 </html>`);
   w.document.close();
+}
+
+/* ------------------------------------------------------------------ */
+/* PNG: the same receipt drawn on a canvas                             */
+/* ------------------------------------------------------------------ */
+
+/** Renders the thermal receipt onto a crisp 2x canvas and downloads it as a PNG image. */
+export function downloadThermalBillPng(bill: ThermalBillData) {
+  const W = 576; // 80 mm paper at 203 dpi
+  const PAD = 26;
+  const SCALE = 2;
+  const MONO = '"Courier New", ui-monospace, SFMono-Regular, Menlo, monospace';
+  const INK = "#141414";
+
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  // Lay the receipt out first (to know its height), then size the canvas and draw.
+  const ops: ((c: CanvasRenderingContext2D) => void)[] = [];
+  let y = PAD;
+  const font = (size: number, weight = 400) => `${weight} ${size}px ${MONO}`;
+  const width = (s: string, size: number, weight = 400) => {
+    ctx.font = font(size, weight);
+    return ctx.measureText(s).width;
+  };
+  /** Wraps text to lines no wider than maxW. */
+  const wrap = (s: string, maxW: number, size: number, weight = 400) => {
+    const out: string[] = [];
+    let cur = "";
+    for (const word of s.split(/\s+/)) {
+      const next = cur ? `${cur} ${word}` : word;
+      if (cur && width(next, size, weight) > maxW) {
+        out.push(cur);
+        cur = word;
+      } else cur = next;
+    }
+    if (cur) out.push(cur);
+    return out.length ? out : [""];
+  };
+  /** One text line of height lh; `parts` are drawn on its baseline. */
+  const line = (lh: number, size: number, parts: { s: string; x: number; align?: CanvasTextAlign; weight?: number; maxW?: number }[]) => {
+    const base = y + lh * 0.76;
+    ops.push((c) => {
+      for (const p of parts) {
+        c.font = font(size, p.weight);
+        c.textAlign = p.align ?? "left";
+        c.fillText(p.s, p.x, base, p.maxW);
+      }
+    });
+    y += lh;
+  };
+  const center = (s: string, size: number, weight = 400, lh = size * 1.35) => {
+    for (const l of wrap(s, W - PAD * 2, size, weight)) line(lh, size, [{ s: l, x: W / 2, align: "center", weight, maxW: W - PAD * 2 }]);
+  };
+  const dash = () => {
+    const at = y + 9;
+    ops.push((c) => {
+      c.save();
+      c.strokeStyle = INK;
+      c.lineWidth = 1.6;
+      c.setLineDash([7, 5]);
+      c.beginPath();
+      c.moveTo(PAD, at);
+      c.lineTo(W - PAD, at);
+      c.stroke();
+      c.restore();
+    });
+    y += 18;
+  };
+  const gap = (h: number) => {
+    y += h;
+  };
+
+  // logo
+  const logoY = y;
+  ops.push((c) => {
+    const s = 44;
+    const x = (W - s) / 2;
+    c.save();
+    c.strokeStyle = INK;
+    c.lineWidth = 3;
+    c.strokeRect(x, logoY, s, s);
+    c.translate(x + (s - 26) / 2, logoY + (s - 26) / 2);
+    c.scale(26 / 24, 26 / 24);
+    c.lineWidth = 2;
+    c.lineCap = "round";
+    c.stroke(new Path2D(LOGO_PATH));
+    c.restore();
+  });
+  y += 52;
+
+  // shop header
+  const shop = bill.shop;
+  center(shop.name.toUpperCase(), 30, 800, 36);
+  if (shop.tagline) center(shop.tagline.toUpperCase(), 15, 700, 21);
+  gap(3);
+  for (const l of addressOf(bill)) center(l, 16, 400, 21);
+  if (shop.phone) {
+    gap(3);
+    center(`Phone: ${shop.phone}`, 21, 700, 27);
+  }
+  if (shop.gstin) center(`GSTIN : ${shop.gstin.toUpperCase()}`, 16, 400, 21);
+  if (shop.fssai) center(`FSSAI Lic : ${shop.fssai}`, 16, 400, 21);
+  gap(8);
+  center(`BILL NO : ${bill.billNo}`, 21, 800, 27);
+  center(bill.orderType.toUpperCase(), 21, 800, 27);
+  gap(8);
+
+  // customer, table / token, date
+  const [placeLbl, placeVal] = placeOf(bill);
+  const place = `${placeLbl} : ${placeVal}`;
+  const placeW = width(place, 17);
+  line(23, 17, [
+    { s: `Customer : ${bill.customerName}`, x: PAD, maxW: W - PAD * 2 - placeW - 14 },
+    { s: place, x: W - PAD, align: "right" },
+  ]);
+  line(23, 17, [{ s: `Date : ${bill.dateTime}`, x: PAD }]);
+  dash();
+
+  // items
+  const colSub = W - PAD;
+  const colQty = colSub - 112;
+  const colPrice = colQty - 62;
+  const nameW = colPrice - 92 - PAD;
+  line(23, 17, [
+    { s: "Item Name", x: PAD, weight: 700 },
+    { s: "Price", x: colPrice, align: "right", weight: 700 },
+    { s: "QTY", x: colQty, align: "right", weight: 700 },
+    { s: "SUB", x: colSub, align: "right", weight: 700 },
+  ]);
+  dash();
+  for (const l of bill.lines) {
+    const names = wrap(l.name, nameW, 17);
+    names.forEach((n, i) =>
+      line(
+        23,
+        17,
+        i === 0
+          ? [
+              { s: n, x: PAD },
+              { s: amt(l.unitPrice), x: colPrice, align: "right" },
+              { s: String(l.qty), x: colQty, align: "right" },
+              { s: amt(l.total), x: colSub, align: "right" },
+            ]
+          : [{ s: n, x: PAD }],
+      ),
+    );
+    gap(3);
+  }
+  dash();
+
+  // tax block, right half
+  const taxX = PAD + (W - PAD * 2) * 0.36;
+  for (const [k, v] of taxRows(bill)) {
+    line(23, 17, [
+      { s: k, x: taxX },
+      { s: v, x: W - PAD, align: "right" },
+    ]);
+  }
+  dash();
+
+  // big total
+  const inset = (W - PAD * 2) * 0.1;
+  line(36, 27, [
+    { s: "TOTAL Rs", x: PAD + inset, weight: 800 },
+    { s: amt(bill.grandTotal), x: W - PAD - inset, align: "right", weight: 800 },
+  ]);
+  dash();
+  center(countLine(bill), 17, 400, 23);
+  dash();
+
+  // footer
+  for (const l of FOOTER) center(l, 17, 400, 23);
+  gap(8);
+  center(amountLine(bill), 18, 700, 24);
+  y += PAD;
+
+  canvas.width = W * SCALE;
+  canvas.height = Math.ceil(y * SCALE);
+  ctx.scale(SCALE, SCALE);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, W, y);
+  ctx.fillStyle = INK;
+  for (const op of ops) op(ctx);
+
+  const link = document.createElement("a");
+  link.download = bill.fileName;
+  link.href = canvas.toDataURL("image/png");
+  link.click();
 }

@@ -15,7 +15,7 @@ export const GET = route({}, async (req: Request) => {
 /**
  * Takeaway actions. Staff only.
  *   { action: "place", lines: { menuId: qty }, method, name?, phone?, note? }
- *       — TEST MODE: records the payment (no real money moves) and sends the order to the kitchen
+ *       — records the payment (test mode: a demo; real payments: staff got the money) and sends the order to the kitchen
  *   { action: "handed", roundId } — the customer has their parcel
  */
 export const POST = route({}, async (req: Request) => {

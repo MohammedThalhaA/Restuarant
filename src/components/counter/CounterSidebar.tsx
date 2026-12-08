@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion } from "motion/react";
-import { BarChart3, ChefHat, LayoutDashboard, LogOut, Maximize, Minimize, QrCode, ShoppingBag, UtensilsCrossed } from "lucide-react";
+import { BarChart3, ChefHat, LayoutDashboard, LogOut, Maximize, Minimize, QrCode, ShoppingBag, UtensilsCrossed, Wallet } from "lucide-react";
 import { RESTAURANT } from "@/lib/restaurant";
 
 const NAV: { href: string; label: string; icon: typeof LayoutDashboard }[] = [
@@ -14,6 +14,7 @@ const NAV: { href: string; label: string; icon: typeof LayoutDashboard }[] = [
   { href: "/counter/menu", label: "Menu", icon: UtensilsCrossed },
   { href: "/counter/kitchen", label: "Kitchen setup", icon: ChefHat },
   { href: "/counter/reports", label: "Reports", icon: BarChart3 },
+  { href: "/counter/settings", label: "Payments & Wi-Fi", icon: Wallet },
 ];
 
 /**

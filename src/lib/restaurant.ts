@@ -7,6 +7,8 @@ export interface ShopReceiptSettings {
   address: string;
   phone: string;
   gstin: string;
+  /** FSSAI food licence number — Indian restaurant bills print it under the GSTIN */
+  fssai: string;
   billPrefix: string;
   serviceChargePct: number;
 }
@@ -19,6 +21,7 @@ export const DEFAULT_RECEIPT_SETTINGS: ShopReceiptSettings = {
   address: process.env.NEXT_PUBLIC_RESTAURANT_ADDRESS ?? "",
   phone: process.env.NEXT_PUBLIC_RESTAURANT_PHONE ?? "",
   gstin: process.env.NEXT_PUBLIC_RESTAURANT_GSTIN ?? "",
+  fssai: process.env.NEXT_PUBLIC_RESTAURANT_FSSAI ?? "",
   billPrefix: process.env.NEXT_PUBLIC_BILL_PREFIX ?? "ABC",
   serviceChargePct: Number.isFinite(rawServiceCharge) ? Math.min(25, Math.max(0, rawServiceCharge)) : 5,
 };
@@ -31,6 +34,7 @@ export function resolveReceiptSettings(override?: Partial<ShopReceiptSettings> |
     address: override?.address !== undefined ? override.address.trim() : DEFAULT_RECEIPT_SETTINGS.address,
     phone: override?.phone !== undefined ? override.phone.trim() : DEFAULT_RECEIPT_SETTINGS.phone,
     gstin: override?.gstin !== undefined ? override.gstin.trim() : DEFAULT_RECEIPT_SETTINGS.gstin,
+    fssai: override?.fssai !== undefined ? override.fssai.trim() : DEFAULT_RECEIPT_SETTINGS.fssai,
     billPrefix: override?.billPrefix?.trim() || DEFAULT_RECEIPT_SETTINGS.billPrefix,
     serviceChargePct: typeof sc === "number" && Number.isFinite(sc) ? Math.min(25, Math.max(0, sc)) : DEFAULT_RECEIPT_SETTINGS.serviceChargePct,
   };

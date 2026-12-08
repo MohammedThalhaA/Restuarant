@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { Check, ChefHat, Flame, HandPlatter, MapPin, MousePointerClick, StickyNote } from "lucide-react";
 import type { CounterOrder, CounterTable, PayMethod } from "@/lib/api-types";
+import type { PaymentSettings } from "@/lib/payments";
 import type { ShopReceiptSettings } from "@/lib/restaurant";
 import { SettleCard } from "./SettleCard";
 import { TableStage } from "./TableStage";
@@ -17,10 +18,12 @@ const DISH_PILL: Record<CounterOrder["status"], { label: string; cls: string }> 
 };
 
 /** Right panel: the picked table up close, its order, and the bill (SettleCard). */
-export function FocusPanel({ t, room, shop, menu, now, onPay, onCleaned, onAction }: {
+export function FocusPanel({ t, room, shop, payments, menu, now, onPay, onCleaned, onAction }: {
   t: CounterTable | null;
   room: string | null;
   shop: ShopReceiptSettings;
+  /** how the shop takes money (methods, UPI ID, test or real) */
+  payments: PaymentSettings;
   /** orderable dishes, for adding items from the bill's Orders window */
   menu: { id: string; name: string; price: number }[];
   now: number;
@@ -40,7 +43,7 @@ export function FocusPanel({ t, room, shop, menu, now, onPay, onCleaned, onActio
           <b className="text-[16px] font-extrabold">Pick a table</b>
           <p className="text-[12.5px] font-medium text-muted">Tap any table on the floor to see its order and settle the bill here.</p>
         </div>
-        <SettleCard t={null} shop={shop} menu={menu} now={now} onPay={onPay} onCleaned={onCleaned} onAction={onAction} />
+        <SettleCard t={null} shop={shop} payments={payments} menu={menu} now={now} onPay={onPay} onCleaned={onCleaned} onAction={onAction} />
       </>
     );
   }
@@ -142,7 +145,7 @@ export function FocusPanel({ t, room, shop, menu, now, onPay, onCleaned, onActio
       )}
 
       <div className="shrink-0">
-        <SettleCard t={t} shop={shop} menu={menu} now={now} onPay={onPay} onCleaned={onCleaned} onAction={onAction} />
+        <SettleCard t={t} shop={shop} payments={payments} menu={menu} now={now} onPay={onPay} onCleaned={onCleaned} onAction={onAction} />
       </div>
     </>
   );

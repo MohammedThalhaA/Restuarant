@@ -16,7 +16,7 @@ export const GET = route({ history: true }, async (req: Request) => {
 
 /**
  * Counter actions. Staff only.
- *   { action: "pay", table, method }           — TEST MODE: records the payment, no real money moves
+ *   { action: "pay", table, method }           — marks the bill paid (test mode: a demo payment; real payments: staff got the money)
  *   { action: "cleaned", table }               — table wiped, ready for the next guests
  *   { action: "request-done", table, at }      — a waiter call / water / plates … was handled
  *   { action: "all-requests-done", table }

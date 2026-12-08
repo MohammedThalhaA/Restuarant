@@ -49,12 +49,16 @@ export interface TableView {
   rounds: LiveRound[];
   billRequestedAt: number | null;
   paidAt: number | null;
-  payment: { method: PayMethod; amount: number; mode: "test" } | null;
+  payment: { method: PayMethod; amount: number; mode: import("./payments").PayMode } | null;
   rating: { stars: number; comment: string } | null;
   lastWaiterCallAt: number | null;
   shop: ShopReceiptSettings;
   customerName: string;
   discount: BillDiscount | null;
+  /** how the shop takes payments (UPI ID for the pay-to link, which methods, test or real) */
+  payments: import("./payments").PaymentSettings;
+  /** real payments: the guest said how they're paying / that they've paid by UPI — the counter confirms */
+  payClaim: { method: PayMethod; at: number } | null;
 }
 
 export interface RoomPlayer {
@@ -95,6 +99,8 @@ export interface LobbyView {
   /** the game I'm in (waiting, playing or just finished) */
   room: RoomView | null;
   wins: { table: number; wins: number }[];
+  /** the shop's guest Wi-Fi (null when it isn't shared) */
+  wifi: { ssid: string; password: string } | null;
 }
 
 /** One kitchen section's part of an order round (each section starts and readies only its own part). */
@@ -174,7 +180,7 @@ export interface CounterTable {
   activeRounds: CounterRound[];
   billRequestedAt: number | null;
   paidAt: number | null;
-  payment: { method: PayMethod; amount: number; mode: "test" } | null;
+  payment: { method: PayMethod; amount: number; mode: import("./payments").PayMode } | null;
   /** waiter / water / plates … that nobody has handled yet */
   requests: { kind: string; at: number }[];
   /** orders with a part waiting at the pass for a waiter */
@@ -205,6 +211,7 @@ export interface CounterOrder {
 export interface CounterView {
   now: number;
   shop: ShopReceiptSettings;
+  payments: import("./payments").PaymentSettings;
   rooms: FloorRoom[];
   tables: CounterTable[];
   recent: CounterOrder[];
@@ -227,7 +234,7 @@ export interface CounterView {
   takeaway: TakeawayOrder[];
 }
 
-/** A takeaway order billed at the counter (paid first — TEST MODE — then cooked). */
+/** A takeaway order billed at the counter (paid first — test mode or confirmed by staff — then cooked). */
 export interface TakeawayOrder {
   /** session id */
   id: string;
@@ -248,13 +255,14 @@ export interface TakeawayOrder {
   gst: number;
   total: number;
   paidAt: number;
-  payment: { method: PayMethod; amount: number; mode: "test" };
+  payment: { method: PayMethod; amount: number; mode: import("./payments").PayMode };
 }
 
 /** What the counter's Takeaway page shows. */
 export interface TakeawayView {
   now: number;
   shop: ShopReceiptSettings;
+  payments: import("./payments").PaymentSettings;
   /** today's takeaway orders, newest first */
   orders: TakeawayOrder[];
   nextToken: number;
