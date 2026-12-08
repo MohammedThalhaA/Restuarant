@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import type { LobbyView, RoomView } from "@/lib/api-types";
 import { guestWifi } from "./shop";
 import type { GameKind } from "@/lib/games-rules";
-import { GAMES, applyMove, emptyBoard, outcome } from "@/lib/games-rules";
+import { GAMES, applyMove, emptyBoard, keepsTurn, outcome } from "@/lib/games-rules";
 import { state } from "./db";
 import type { Player, Room } from "./types";
 
@@ -117,8 +117,9 @@ export function move(playerId: string, roomId: string, m: number) {
   if (seat < 0) throw new Error("You're not in this game");
   if (r.status !== "playing") throw new Error("The game isn't running");
   if (seat !== r.turn) throw new Error("Wait for your turn");
-  const next = applyMove(r.kind, r.board, (seat + 1) as 1 | 2, m);
-  if (!next) throw new Error(r.kind === "four" ? "That column is full" : "That square is taken");
+  const prev = r.board;
+  const next = applyMove(r.kind, prev, (seat + 1) as 1 | 2, m);
+  if (!next) throw new Error(r.kind === "four" ? "That column is full" : r.kind === "dots" ? "That line is already drawn" : "That square is taken");
   r.board = next;
   r.lastMove = m;
   r.updatedAt = Date.now();
@@ -132,7 +133,7 @@ export function move(playerId: string, roomId: string, m: number) {
       const t = r.players[r.winner].table;
       db().wins.set(t, (db().wins.get(t) ?? 0) + 1);
     }
-  } else {
+  } else if (!keepsTurn(r.kind, prev, next)) {
     r.turn = (1 - r.turn) as 0 | 1;
   }
 }

@@ -7,7 +7,6 @@ import { GAMES, applyMove, emptyBoard, outcome } from "@/lib/games-rules";
 import { FourBoard, SeatMark, XOBoard } from "./Boards";
 
 type SoloKind = "xo-bot" | "four-bot" | "memory";
-type LocalKind = GameKind | "dots";
 
 /* ------------------------------------------------------------------ */
 /* Smart bot AI helpers                                                */
@@ -129,17 +128,17 @@ function BotGameCard({ kind }: { kind: GameKind }) {
 
   return (
     <section className="rounded-[28px] bg-surface p-4">
-      <div className="mb-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-        <div className={`flex items-center gap-2 rounded-2xl px-2.5 py-2 ${!finished && turn === 0 ? "bg-white shadow-soft" : ""}`}>
+      <div className="mb-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+        <div className={`flex min-w-0 items-center gap-2 rounded-2xl px-2.5 py-2 ${!finished && turn === 0 ? "bg-white shadow-soft" : ""}`}>
           <SeatMark kind={kind} seat={0} className="size-6 shrink-0" />
-          <span className="text-[13.5px] font-bold">You</span>
+          <span className="truncate text-[13.5px] font-bold">You</span>
         </div>
-        <span className="text-[11px] font-extrabold text-muted">
+        <span className="shrink-0 whitespace-nowrap text-[11px] font-extrabold text-muted">
           {scores[0]}–{scores[1]}–{scores[2]}
         </span>
-        <div className={`flex flex-row-reverse items-center gap-2 rounded-2xl px-2.5 py-2 text-right ${!finished && turn === 1 ? "bg-white shadow-soft" : ""}`}>
+        <div className={`flex min-w-0 flex-row-reverse items-center gap-2 rounded-2xl px-2.5 py-2 text-right ${!finished && turn === 1 ? "bg-white shadow-soft" : ""}`}>
           <SeatMark kind={kind} seat={1} className="size-6 shrink-0" />
-          <span className="text-[13.5px] font-bold">Chef Bot</span>
+          <span className="truncate text-[13.5px] font-bold">Chef Bot</span>
         </div>
       </div>
 
@@ -266,7 +265,7 @@ function MemoryGameCard() {
 /* ------------------------------------------------------------------ */
 
 export function PassAndPlayGames({ GamePreview }: { GamePreview: React.ComponentType<{ kind: GameKind }> }) {
-  const [kind, setKind] = useState<LocalKind>("xo");
+  const [kind, setKind] = useState<GameKind>("xo");
 
   return (
     <>
@@ -286,18 +285,6 @@ export function PassAndPlayGames({ GamePreview }: { GamePreview: React.Component
               <p className="line-clamp-2 text-[10.5px] leading-snug text-muted">{GAMES[k].blurb}</p>
             </button>
           ))}
-          <button
-            type="button"
-            onClick={() => setKind("dots")}
-            aria-pressed={kind === "dots"}
-            className={`rounded-[22px] border-2 p-2.5 text-left transition-colors ${kind === "dots" ? "border-ink bg-white shadow-soft" : "border-transparent bg-surface"}`}
-          >
-            <div className="grid aspect-square w-full place-items-center rounded-2xl bg-white text-[26px] font-extrabold text-ink">
-              ⊞
-            </div>
-            <p className="mt-2 truncate text-[13px] font-extrabold">Dots &amp; Boxes</p>
-            <p className="line-clamp-2 text-[10.5px] leading-snug text-muted">Complete boxes to score</p>
-          </button>
         </div>
       </section>
 
@@ -352,17 +339,17 @@ function LocalBoardCard({ kind }: { kind: GameKind }) {
 
   return (
     <section className="rounded-[28px] bg-surface p-4">
-      <div className="mb-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-        <div className={`flex items-center gap-2 rounded-2xl px-2.5 py-2 transition-colors ${!finished && turn === 0 ? "bg-white shadow-soft" : ""}`}>
+      <div className="mb-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+        <div className={`flex min-w-0 items-center gap-2 rounded-2xl px-2.5 py-2 transition-colors ${!finished && turn === 0 ? "bg-white shadow-soft" : ""}`}>
           <SeatMark kind={kind} seat={0} className="size-6 shrink-0" />
-          <input value={p1} onChange={(e) => setP1(e.target.value)} maxLength={14} aria-label="Player 1 name" className="min-w-0 flex-1 bg-transparent text-[13.5px] font-bold outline-none" />
+          <input value={p1} onChange={(e) => setP1(e.target.value)} maxLength={14} aria-label="Player 1 name" className="w-full min-w-0 flex-1 bg-transparent text-[13.5px] font-bold outline-none" />
         </div>
-        <span className="text-[11px] font-extrabold text-muted">
+        <span className="shrink-0 whitespace-nowrap text-[11px] font-extrabold text-muted">
           {scores[0]}–{scores[1]}–{scores[2]}
         </span>
-        <div className={`flex flex-row-reverse items-center gap-2 rounded-2xl px-2.5 py-2 text-right transition-colors ${!finished && turn === 1 ? "bg-white shadow-soft" : ""}`}>
+        <div className={`flex min-w-0 flex-row-reverse items-center gap-2 rounded-2xl px-2.5 py-2 text-right transition-colors ${!finished && turn === 1 ? "bg-white shadow-soft" : ""}`}>
           <SeatMark kind={kind} seat={1} className="size-6 shrink-0" />
-          <input value={p2} onChange={(e) => setP2(e.target.value)} maxLength={14} aria-label="Player 2 name" className="min-w-0 flex-1 bg-transparent text-right text-[13.5px] font-bold outline-none" />
+          <input value={p2} onChange={(e) => setP2(e.target.value)} maxLength={14} aria-label="Player 2 name" className="w-full min-w-0 flex-1 bg-transparent text-right text-[13.5px] font-bold outline-none" />
         </div>
       </div>
 
@@ -449,17 +436,17 @@ function DotsAndBoxesCard() {
 
   return (
     <section className="rounded-[28px] bg-surface p-4">
-      <div className="mb-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-        <div className={`flex items-center gap-2 rounded-2xl px-2.5 py-2 ${!finished && turn === 0 ? "bg-white shadow-soft" : ""}`}>
+      <div className="mb-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+        <div className={`flex min-w-0 items-center gap-2 rounded-2xl px-2.5 py-2 ${!finished && turn === 0 ? "bg-white shadow-soft" : ""}`}>
           <span className="size-4 shrink-0 rounded-full bg-spice" />
-          <input value={p1} onChange={(e) => setP1(e.target.value)} maxLength={14} aria-label="Player 1 name" className="min-w-0 flex-1 bg-transparent text-[13.5px] font-bold outline-none" />
-          <b className="text-[14px] font-extrabold">{p1Score}</b>
+          <input value={p1} onChange={(e) => setP1(e.target.value)} maxLength={14} aria-label="Player 1 name" className="w-full min-w-0 flex-1 bg-transparent text-[13.5px] font-bold outline-none" />
+          <b className="shrink-0 text-[14px] font-extrabold">{p1Score}</b>
         </div>
-        <span className="text-[11px] font-extrabold text-muted">VS</span>
-        <div className={`flex flex-row-reverse items-center gap-2 rounded-2xl px-2.5 py-2 text-right ${!finished && turn === 1 ? "bg-white shadow-soft" : ""}`}>
+        <span className="shrink-0 whitespace-nowrap text-[11px] font-extrabold text-muted">VS</span>
+        <div className={`flex min-w-0 flex-row-reverse items-center gap-2 rounded-2xl px-2.5 py-2 text-right ${!finished && turn === 1 ? "bg-white shadow-soft" : ""}`}>
           <span className="size-4 shrink-0 rounded-full bg-leaf-500" />
-          <input value={p2} onChange={(e) => setP2(e.target.value)} maxLength={14} aria-label="Player 2 name" className="min-w-0 flex-1 bg-transparent text-right text-[13.5px] font-bold outline-none" />
-          <b className="text-[14px] font-extrabold">{p2Score}</b>
+          <input value={p2} onChange={(e) => setP2(e.target.value)} maxLength={14} aria-label="Player 2 name" className="w-full min-w-0 flex-1 bg-transparent text-right text-[13.5px] font-bold outline-none" />
+          <b className="shrink-0 text-[14px] font-extrabold">{p2Score}</b>
         </div>
       </div>
 
