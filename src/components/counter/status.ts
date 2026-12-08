@@ -1,6 +1,6 @@
 // How each table state looks on the counter screen.
 
-import type { CounterTable, CounterView, FloorStatus } from "@/lib/api-types";
+import type { CounterView, FloorStatus } from "@/lib/api-types";
 import { formatINR } from "@/lib/order";
 
 export const STATUS: Record<FloorStatus, { label: string; short: string; color: string }> = {
@@ -46,6 +46,8 @@ export interface Attention {
   detail: string;
   /** request time (for request-done) or round id (for picked) */
   ref?: number | string;
+  /** takeaway token (table is 0) */
+  token?: number;
 }
 
 export function attentionOf(v: CounterView | null, now: number): Attention[] {
@@ -67,31 +69,9 @@ export function attentionOf(v: CounterView | null, now: number): Attention[] {
       out.push({ key: `clean-${t.table}-${t.paidAt}`, table: t.table, at: t.paidAt, kind: "cleaning", title: `Table ${t.table} needs cleaning`, detail: `Paid ${ago(now - t.paidAt)} ago` });
     }
   }
+  for (const o of v.takeaway ?? []) {
+    if (o.status !== "ready") continue;
+    out.push({ key: `ready-${o.roundId}`, table: 0, token: o.token, at: o.readyAt ?? o.placedAt, kind: "ready", title: `Takeaway #${o.token} is ready`, detail: o.name ? `For ${o.name} · hand it over` : "Hand it to the customer", ref: o.roundId });
+  }
   return out.sort((a, b) => a.at - b.at);
 }
-
-/** Text on a table's floating label. */
-export function tagText(t: CounterTable, seats: number | undefined, now: number) {
-  const req = t.requests.at(-1);
-  if (req) return { title: requestLabel(req.kind), detail: `${ago(now - req.at)} · ${STATUS[t.status].short}` };
-  switch (t.status) {
-    case "free":
-      return { title: "Free", detail: seats ? `Seats ${seats}` : "Ready for guests" };
-    case "seated":
-      return { title: "Looking at the menu", detail: "Just sat down" };
-    case "ordered":
-      return { title: "Order placed", detail: `${t.items} items · ${ago(now - t.since)}` };
-    case "cooking":
-      return { title: "Food cooking", detail: `${t.items} items · ${rupees(t.total)}` };
-    case "ready":
-      return { title: "Food ready", detail: "Pick up from the pass" };
-    case "eating":
-      return { title: "Eating", detail: `${t.rounds} ${t.rounds === 1 ? "order" : "orders"} · ${rupees(t.total)}` };
-    case "bill":
-      return { title: "Wants the bill", detail: `${rupees(t.total)} · ${ago(now - t.since)}` };
-    case "cleaning":
-      return { title: "Needs cleaning", detail: `Paid ${ago(now - t.since)} ago` };
-  }
-}
-
-export const hourLabel = (h: number) => `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;

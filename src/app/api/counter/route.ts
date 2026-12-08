@@ -3,6 +3,7 @@ import type { ShopReceiptSettings } from "@/lib/restaurant";
 import { attempt, bad, body } from "@/server/http";
 import { isStaff } from "@/server/staff";
 import { counterAction, viewCounter } from "@/server/store";
+import { saveLayout, type LayoutInput } from "@/server/tables";
 import { route } from "@/server/db";
 
 const METHODS = new Set<PayMethod>(["upi", "card", "cash"]);
@@ -20,6 +21,7 @@ export const GET = route({ history: true }, async (req: Request) => {
  *   { action: "request-done", table, at }      — a waiter call / water / plates … was handled
  *   { action: "all-requests-done", table }
  *   { action: "picked", roundId }              — waiter took the food from the pass
+ *   { action: "layout", layout: { rooms, tables } } — saves the floor plan (Edit layout)
  */
 const NO_TABLE_ACTIONS = new Set(["picked", "save-receipt", "set-round-status", "update-item-qty", "cancel-round"]);
 
@@ -37,10 +39,13 @@ export const POST = route({ history: true }, async (req: Request) => {
     status?: "new" | "cooking" | "ready" | "served";
     discount?: { type: "percent" | "flat"; value: number; reason?: string } | null;
     receipt?: Partial<ShopReceiptSettings>;
+    layout?: LayoutInput;
   }>(req);
-  const { action, table, method, at } = payload;
+  const { layout, ...input } = payload;
+  const { action, table, method, at } = input;
   if (!action) return bad("Missing action");
+  if (action === "layout") return attempt(() => saveLayout(layout ?? {})) ?? Response.json(viewCounter());
   if (!NO_TABLE_ACTIONS.has(action) && !(Number.isInteger(table) && table! >= 1 && table! <= 999)) return bad("Unknown table");
   if (method && !METHODS.has(method)) return bad("Choose how they paid");
-  return attempt(() => counterAction(action, { ...payload, at: Number(at) })) ?? Response.json(viewCounter());
+  return attempt(() => counterAction(action, { ...input, at: Number(at) })) ?? Response.json(viewCounter());
 });

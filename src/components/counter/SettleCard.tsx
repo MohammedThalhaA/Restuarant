@@ -207,7 +207,7 @@ export function SettleCard({ t, shop, menu, now, onPay, onCleaned, onAction }: {
   );
 }
 
-function ThermalBillModal({ bill, onClose }: { bill: ThermalBillData; onClose: () => void }) {
+export function ThermalBillModal({ bill, onClose }: { bill: ThermalBillData; onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4 backdrop-blur-xs" onClick={onClose}>
       <div
@@ -216,7 +216,7 @@ function ThermalBillModal({ bill, onClose }: { bill: ThermalBillData; onClose: (
       >
         <div className="flex items-center justify-between border-b border-line bg-white px-5 py-3.5">
           <div>
-            <b className="text-[15px] font-extrabold text-ink">Thermal Bill · {bill.tableNo}</b>
+            <b className="text-[15px] font-extrabold text-ink">Thermal Bill · {bill.orderType === "Takeaway" ? `Takeaway ${bill.tokenNo}` : bill.tableNo}</b>
             <p className="text-[11px] font-semibold text-muted">{bill.billNo} · {bill.paid ? `Paid (${bill.paymentMode})` : "Unpaid preview"}</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-full bg-surface text-ink hover:bg-line">

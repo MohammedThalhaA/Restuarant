@@ -399,9 +399,6 @@ function AddressCard({ v, post }: { v: TablesView; post: (p: Record<string, unkn
 }
 
 function StatusPill({ t }: { t: Row }) {
-  if (!t.onFloor && t.status === "free") {
-    return <Pill color="#7c5ce0" bg="#efeafd" label="Not on the floor map" />;
-  }
   const s = STATUS[t.status];
   const bg = { free: "#f1f1ee", bill: "#fde9e0", cooking: "#fcefd6", ready: "#dcf4f3", eating: "#eef5e2", cleaning: "#efeafd" }[t.status as string] ?? "#e4eef9";
   return <Pill color={s.color} bg={bg} label={t.status === "bill" ? "Wants the bill" : s.short} />;
@@ -676,7 +673,7 @@ function EditDialog({ t, onSave, onRemove, onCancel }: { t: Row; onSave: (seats:
       <form onSubmit={(e) => (e.preventDefault(), run(onRemove))}>
         <h2 className="text-[20px] font-extrabold tracking-tight">Remove Table {t.table}?</h2>
         <p className="mt-2 text-[13.5px] leading-relaxed font-medium text-muted">
-          Its QR code stops working and guests can&apos;t order from it. {t.onFloor ? "It stays drawn on the floor picture, but shows as free." : ""} You can add it again later — it will get a new code.
+          Its QR code stops working, guests can&apos;t order from it and it leaves the floor plan. You can add it again later — it will get a new code.
         </p>
         <DialogButtons busy={busy} label="Remove table" onCancel={() => setConfirm(false)} danger />
       </form>

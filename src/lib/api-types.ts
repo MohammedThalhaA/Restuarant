@@ -1,6 +1,7 @@
 // Shapes the server sends to the customer screens (safe to import on the client).
 
 import type { ItemStatus } from "./order";
+import type { FloorRoom, Spot } from "./layout";
 import type { ShopReceiptSettings } from "./restaurant";
 
 export interface LiveItem {
@@ -99,7 +100,10 @@ export interface LobbyView {
 export interface KitchenTicket {
   /** the order round id */
   id: string;
+  /** 0 for a takeaway order */
   table: number;
+  /** takeaway token number (null for a table's order) */
+  takeaway: number | null;
   code: string;
   /** 1 = first order for the table, 2 = second round, … */
   round: number;
@@ -166,6 +170,14 @@ export interface CounterTable {
   requests: { kind: string; at: number }[];
   /** orders waiting at the pass for a waiter */
   readyRounds: string[];
+  /** null when the table was removed but still has an open order */
+  seats: number | null;
+  place: (Spot & { room: string }) | null;
+  /** every dish ordered this visit, oldest first */
+  dishes: { id: string; name: string; image: string; qty: number; price: number; round: number; status: CounterOrder["status"] }[];
+  notes: string[];
+  /** first order placed / first cooking / everything ready / everything served (epoch ms) */
+  timeline: { ordered: number | null; cooking: number | null; ready: number | null; served: number | null };
 }
 
 export interface CounterOrder {
@@ -182,6 +194,7 @@ export interface CounterOrder {
 export interface CounterView {
   now: number;
   shop: ShopReceiptSettings;
+  rooms: FloorRoom[];
   tables: CounterTable[];
   recent: CounterOrder[];
   today: {
@@ -189,6 +202,8 @@ export interface CounterView {
     orders: number;
     tablesServed: number;
     avgBill: number | null;
+    /** average time from "start cooking" to "all ready", today */
+    avgCookMs: number | null;
     /** paid sales per hour for the last 6 hours, oldest first */
     hourly: { hour: number; sales: number }[];
     lastPayment: { table: number; method: PayMethod; amount: number; at: number } | null;
@@ -197,6 +212,44 @@ export interface CounterView {
   kitchen: { new: number; cooking: number; ready: number };
   /** orderable dishes so the counter can add items to a table */
   menu: { id: string; name: string; price: number }[];
+  /** today's takeaway orders not handed over yet, oldest first */
+  takeaway: TakeawayOrder[];
+}
+
+/** A takeaway order billed at the counter (paid first — TEST MODE — then cooked). */
+export interface TakeawayOrder {
+  /** session id */
+  id: string;
+  token: number;
+  roundId: string;
+  name: string | null;
+  phone: string | null;
+  note: string | null;
+  placedAt: number;
+  status: CounterOrder["status"];
+  acceptedAt: number | null;
+  readyAt: number | null;
+  /** handed over to the customer */
+  handedAt: number | null;
+  lines: { name: string; qty: number; price: number }[];
+  items: number;
+  subtotal: number;
+  gst: number;
+  total: number;
+  paidAt: number;
+  payment: { method: PayMethod; amount: number; mode: "test" };
+}
+
+/** What the counter's Takeaway page shows. */
+export interface TakeawayView {
+  now: number;
+  shop: ShopReceiptSettings;
+  /** today's takeaway orders, newest first */
+  orders: TakeawayOrder[];
+  nextToken: number;
+  menu: import("./menu").MenuView;
+  /** set after "place": the order just billed */
+  placed?: TakeawayOrder;
 }
 
 export interface ReportsView {

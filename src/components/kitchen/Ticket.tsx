@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { motion } from "motion/react";
-import { Check, Flame, Printer, RotateCcw, StickyNote, X } from "lucide-react";
+import { Check, Flame, Printer, RotateCcw, ShoppingBag, StickyNote, X } from "lucide-react";
 import type { KitchenTicket } from "@/lib/api-types";
 import type { StationId } from "@/lib/stations";
 import { STATIONS } from "@/lib/stations";
@@ -67,10 +67,15 @@ export function Ticket({
       {/* head */}
       <div className="flex items-center gap-2.5">
         <div className={`grid size-[46px] shrink-0 place-items-center rounded-2xl text-[17px] font-extrabold text-white ${t.status === "ready" ? "bg-leaf-500" : "bg-ink"}`}>
-          T{t.table}
+          {t.takeaway !== null ? `#${t.takeaway}` : `T${t.table}`}
         </div>
         <div className="min-w-0 flex-1">
           <p className="truncate text-[14.5px] font-extrabold">
+            {t.takeaway !== null && (
+              <span className="mr-1.5 inline-flex items-center gap-1 rounded-full bg-peach px-2 py-0.5 align-[1px] text-[10.5px] font-extrabold">
+                <ShoppingBag className="size-3" /> Takeaway
+              </span>
+            )}
             Order #{t.code}
             {t.round > 1 && <span className="font-semibold text-muted"> · round {t.round}</span>}
             {fresh && <span className="ml-1.5 animate-pulse rounded-full bg-leaf-500 px-1.5 py-0.5 align-[2px] text-[10px] text-white">NEW</span>}
@@ -160,14 +165,23 @@ export function Ticket({
         )}
         {t.status === "ready" && (
           <>
-            <span className="flex items-center gap-2 rounded-full bg-white py-1.5 pr-3 pl-1.5 text-[12px] font-bold text-leaf-600">
-              <span className="grid size-6 place-items-center rounded-full bg-peach text-[10px] font-extrabold text-ink">
-                {waiterName.split(" ").map((w) => w[0]).join("").slice(0, 2)}
+            {t.takeaway !== null ? (
+              <span className="flex items-center gap-2 rounded-full bg-white py-1.5 pr-3 pl-1.5 text-[12px] font-bold text-leaf-600">
+                <span className="grid size-6 place-items-center rounded-full bg-peach text-ink">
+                  <ShoppingBag className="size-3.5" />
+                </span>
+                Counter notified
               </span>
-              {waiterName.split(" ")[0]} notified
-            </span>
+            ) : (
+              <span className="flex items-center gap-2 rounded-full bg-white py-1.5 pr-3 pl-1.5 text-[12px] font-bold text-leaf-600">
+                <span className="grid size-6 place-items-center rounded-full bg-peach text-[10px] font-extrabold text-ink">
+                  {waiterName.split(" ").map((w) => w[0]).join("").slice(0, 2)}
+                </span>
+                {waiterName.split(" ")[0]} notified
+              </span>
+            )}
             <button type="button" disabled={busy} onClick={() => act("picked", t.id)} className="h-[44px] min-w-[110px] flex-1 rounded-full border-[1.5px] border-ink/12 bg-white text-[13.5px] font-bold hover:border-ink hover:bg-ink hover:text-white disabled:opacity-60">
-              Picked up
+              {t.takeaway !== null ? "Handed over" : "Picked up"}
             </button>
             <button type="button" disabled={busy} onClick={() => act("back-to-cooking", t.id)} title="Send back to cooking" aria-label="Send back to cooking" className="group grid size-[44px] shrink-0 place-items-center rounded-full bg-white hover:bg-surface">
               <RotateCcw className="size-[17px] transition-transform duration-500 group-hover:-rotate-180" />
@@ -242,7 +256,7 @@ function printKOT(t: KitchenTicket) {
   </head><body>
     <div style="text-align:center;border-bottom:2px solid #141414;padding-bottom:6px;margin-bottom:8px">
       <div style="font-size:12px;font-weight:800;letter-spacing:1px">KITCHEN ORDER TICKET (KOT)</div>
-      <div style="font-size:24px;font-weight:800;margin-top:2px">TABLE ${t.table}</div>
+      <div style="font-size:24px;font-weight:800;margin-top:2px">${t.takeaway !== null ? `TAKEAWAY #${t.takeaway}` : `TABLE ${t.table}`}</div>
     </div>
     <div style="font-size:11.5px;line-height:1.5;margin-bottom:8px">
       <div><b>KOT / Order:</b> #${esc(t.code)}${t.round > 1 ? ` (Round ${t.round})` : ""}</div>

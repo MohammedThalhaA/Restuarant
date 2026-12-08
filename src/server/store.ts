@@ -8,13 +8,14 @@
 
 import { randomUUID } from "node:crypto";
 import type { ItemStatus } from "@/lib/order";
-import type { BillDiscount, CounterOrder, CounterRound, CounterTable, CounterView, FloorStatus, KitchenTicket, KitchenView, LiveRound, PayMethod, ReportsView, TableView } from "@/lib/api-types";
+import type { BillDiscount, CounterOrder, CounterRound, CounterTable, CounterView, FloorStatus, KitchenTicket, KitchenView, LiveRound, PayMethod, ReportsView, TableView, TakeawayOrder, TakeawayView } from "@/lib/api-types";
+import { DEFAULT_ROOMS, autoPlace, type FloorRoom } from "@/lib/layout";
 import { billOf } from "@/lib/order";
 import { resolveReceiptSettings, type ShopReceiptSettings } from "@/lib/restaurant";
 import { startOfDay, startOfHour } from "./clock";
 import { newCode, state } from "./db";
-import { findDish, isOrderable, menuDishes, stationFor } from "./menu";
-import type { StoredItem, StoredRound, StoredTable, TableConfig } from "./types";
+import { findDish, guestMenu, isOrderable, menuDishes, stationFor } from "./menu";
+import type { StoredItem, StoredRound, StoredTable, StoredTakeaway, TableConfig } from "./types";
 
 export { newCode, state };
 export type { TableConfig };
@@ -28,10 +29,20 @@ const EXPECTED_SERVE_MS = 1 * MIN;
 const SERVE_DELAY_MS = 10_000;
 
 export function newTableConfig(table: number, seats: number): TableConfig {
-  return { table, seats, code: newCode(), codeAt: Date.now(), printedAt: null, scans: { day: "", count: 0 } };
+  return { table, seats, code: newCode(), codeAt: Date.now(), printedAt: null, scans: { day: "", count: 0 }, room: DEFAULT_ROOMS[0].id, x: null, z: null, turn: 0 };
 }
 
 export const tableConfigs = () => [...state().tableConfig].sort((a, b) => a.table - b.table);
+
+/** The rooms of the floor plan (a new restaurant has one: "Main dining"). */
+export const floorRooms = (): FloorRoom[] => state().settings.rooms ?? DEFAULT_ROOMS;
+
+/** Every table with its spot on the floor plan; tables that were never placed get a free spot. */
+export function placedTables() {
+  const rooms = floorRooms();
+  const ids = new Set(rooms.map((r) => r.id));
+  return autoPlace(tableConfigs().map((c) => ({ ...c, room: ids.has(c.room) ? c.room : rooms[0].id })));
+}
 
 /** Changes are written to the database when the request finishes (see withStore in db.ts). */
 export function save() {}
@@ -115,10 +126,11 @@ export function viewTable(table: number, now = Date.now()): TableView {
   };
 }
 
-export function placeOrder(table: number, lines: Record<string, number>, by?: string, note?: string) {
+/** The dishes of a cart, checked against the live menu (prices come from the menu, not the phone). */
+function cartItems(lines: Record<string, number>): StoredItem[] {
   const soldOut = new Set(state().soldOut);
   const items: StoredItem[] = [];
-  for (const [menuId, raw] of Object.entries(lines)) {
+  for (const [menuId, raw] of Object.entries(lines ?? {})) {
     const m = findDish(menuId);
     const qty = Math.floor(Number(raw));
     if (!m || !Number.isFinite(qty) || qty < 1 || qty > 50) continue;
@@ -127,6 +139,11 @@ export function placeOrder(table: number, lines: Record<string, number>, by?: st
     items.push({ id: randomUUID(), menuId, qty, price: m.price, prep: m.prep, doneAt: null });
   }
   if (items.length === 0) throw new Error("Your cart is empty");
+  return items;
+}
+
+export function placeOrder(table: number, lines: Record<string, number>, by?: string, note?: string) {
+  const items = cartItems(lines);
   const t = openTableForOrder(table);
   if (t.billRequestedAt) t.billRequestedAt = null; // ordering more re-opens the bill
   t.rounds.push({
@@ -189,16 +206,21 @@ export function setAvailable(menuId: string, available: boolean) {
 /* Kitchen                                                             */
 /* ------------------------------------------------------------------ */
 
-function findRound(roundId: string) {
-  for (const [table, t] of Object.entries(state().tables)) {
-    const index = t.rounds.findIndex((r) => r.id === roundId);
-    if (index >= 0) return { table: Number(table), t, r: t.rounds[index], index };
+/** The order round, the session it belongs to (a table's or a takeaway order) and its position. */
+function findRound(roundId: string): { t: StoredTable; r: StoredRound; index: number; takeaway?: StoredTakeaway } {
+  for (const t of Object.values(state().tables)) {
+    const index = t.rounds.findIndex((x) => x.id === roundId);
+    if (index >= 0) return { t, r: t.rounds[index], index };
+  }
+  for (const o of state().takeaway) {
+    const index = o.rounds.findIndex((x) => x.id === roundId);
+    if (index >= 0) return { t: o, r: o.rounds[index], index, takeaway: o };
   }
   throw new Error("That order is gone");
 }
 
 export function kitchenAction(action: string, roundId: string, itemId?: string) {
-  const { r } = findRound(roundId);
+  const { r, takeaway } = findRound(roundId);
   const now = Date.now();
   switch (action) {
     case "start":
@@ -220,14 +242,18 @@ export function kitchenAction(action: string, roundId: string, itemId?: string) 
     case "picked":
       if (!r.readyAt) throw new Error("Mark the order ready first");
       r.pickedAt = now;
+      // a takeaway order is done once the customer has it
+      if (takeaway) takeaway.closedAt = now;
       break;
     case "back-to-cooking":
+      if (takeaway) takeaway.closedAt = null;
       r.pickedAt = null;
       r.readyAt = null;
       for (const i of r.items) i.doneAt = null;
       break;
     case "cancel": {
       const { t, index } = findRound(roundId);
+      if (takeaway) throw new Error("A takeaway order is already paid — it can't be cancelled here");
       if (t.paidAt) throw new Error("Table already paid");
       if (r.pickedAt) throw new Error("Already served");
       t.rounds.splice(index, 1);
@@ -246,24 +272,27 @@ export function viewKitchen(now = Date.now()): KitchenView {
   let servedToday = 0;
   const cookTimes: number[] = [];
   const today = startOfToday();
-  const allRounds = [
+  const allRounds: { table: number; r: StoredRound; i: number; past: boolean; takeaway: number | null }[] = [
     // a paid table has nothing left to cook, so its unpicked rounds don't show as tickets
-    ...Object.entries(state().tables).flatMap(([table, t]) => t.rounds.map((r, i) => (t.paidAt ? { table: Number(table), r, i, past: true } : { table: Number(table), r, i }))),
-    ...state().history.flatMap((h) => h.rounds.map((r, i) => ({ table: h.table, r, i, past: true }))),
+    ...Object.entries(state().tables).flatMap(([table, t]) => t.rounds.map((r, i) => ({ table: Number(table), r, i, past: Boolean(t.paidAt), takeaway: null }))),
+    ...state().history.flatMap((h) => h.rounds.map((r, i) => ({ table: h.table, r, i, past: true, takeaway: null }))),
+    // takeaway is paid first, so it stays a ticket until it's handed over
+    ...state().takeaway.flatMap((o) => o.rounds.map((r, i) => ({ table: 0, r, i, past: o.closedAt !== null, takeaway: o.token }))),
   ];
 
-  for (const { table, r, i, ...rest } of allRounds) {
+  for (const { table, r, i, past, takeaway } of allRounds) {
     if (r.pickedAt) {
       if (r.pickedAt >= today) servedToday += 1;
       if (r.pickedAt >= today && r.acceptedAt && r.readyAt) cookTimes.push(r.readyAt - r.acceptedAt);
       continue;
     }
     if (r.readyAt && r.readyAt >= today && r.acceptedAt) cookTimes.push(r.readyAt - r.acceptedAt);
-    if ("past" in rest) continue;
+    if (past) continue;
     const target = Math.max(...r.items.map((it) => it.prep)) * MIN;
     tickets.push({
       id: r.id,
       table,
+      takeaway,
       code: r.id.slice(0, 4).toUpperCase(),
       round: i + 1,
       placedAt: r.placedAt,
@@ -304,7 +333,7 @@ function roundStatus(r: StoredRound): CounterOrder["status"] {
   return "new";
 }
 
-function counterTable(table: number, t: StoredTable | undefined, now: number): CounterTable {
+function counterTable(table: number, t: StoredTable | undefined, now: number, place: CounterTable["place"], seats: number | null): CounterTable {
   const lines = new Map<string, { name: string; qty: number; price: number }>();
   const allItems: { qty: number; price: number }[] = [];
   let items = 0;
@@ -374,6 +403,19 @@ function counterTable(table: number, t: StoredTable | undefined, now: number): C
     payment: t?.payment ?? null,
     requests: (t?.requests ?? []).filter((r) => !r.doneAt && !t?.paidAt).map(({ kind, at }) => ({ kind, at })),
     readyRounds,
+    seats,
+    place,
+    dishes: rounds.flatMap((r, i) => r.items.flatMap((it) => {
+      const m = findDish(it.menuId);
+      return m ? [{ id: it.id, name: m.name, image: m.image, qty: it.qty, price: it.price, round: i + 1, status: it.doneAt && !r.pickedAt ? "ready" as const : roundStatus(r) }] : [];
+    })),
+    notes: rounds.flatMap((r) => (r.note?.trim() ? [r.note.trim()] : [])),
+    timeline: {
+      ordered: rounds[0]?.placedAt ?? null,
+      cooking: rounds.map((r) => r.acceptedAt ?? null).find((x) => x) ?? null,
+      ready: rounds.length && rounds.every((r) => r.readyAt) ? Math.max(...rounds.map((r) => r.readyAt!)) : null,
+      served: rounds.length && rounds.every((r) => r.pickedAt) ? Math.max(...rounds.map((r) => r.pickedAt!)) : null,
+    },
   };
 }
 
@@ -382,24 +424,32 @@ export function viewCounter(now = Date.now()): CounterView {
   const numbers = new Set<number>(s.tableConfig.map((c) => c.table));
   for (const [n, t] of Object.entries(s.tables)) if (t.rounds.length) numbers.add(Number(n));
   for (const n of Object.keys(s.seen)) numbers.add(Number(n));
-  const tables = [...numbers].sort((a, b) => a - b).map((n) => counterTable(n, s.tables[n], now));
+  const placed = new Map(placedTables().map((c) => [c.table, c]));
+  const tables = [...numbers].sort((a, b) => a - b).map((n) => {
+    const c = placed.get(n);
+    return counterTable(n, s.tables[n], now, c ? { room: c.room, x: c.x, z: c.z, turn: c.turn } : null, c?.seats ?? null);
+  });
 
   const today = startOfToday();
   const sessions = [...Object.entries(s.tables).map(([n, t]) => ({ ...t, table: Number(n) })), ...s.history];
   const paidToday = sessions.filter((t) => t.paidAt && t.paidAt >= today && t.payment);
-  const sales = paidToday.reduce((sum, t) => sum + (t.payment?.amount ?? 0), 0);
-  const roundsToday = sessions.flatMap((t) => t.rounds.filter((r) => r.placedAt >= today).map((r) => ({ table: t.table, r })));
+  // takeaway (table 0) counts in sales and orders, not in tables served
+  const takeawayToday = s.takeaway.filter((o) => o.paidAt && o.paidAt >= today && o.payment).map((o) => ({ ...o, table: 0 }));
+  const paidAll = [...paidToday, ...takeawayToday];
+  const sales = paidAll.reduce((sum, t) => sum + (t.payment?.amount ?? 0), 0);
+  const roundsToday = [...sessions, ...takeawayToday].flatMap((t) => t.rounds.filter((r) => r.placedAt >= today).map((r) => ({ table: t.table, r })));
 
   const hourStart = startOfHour(now);
   const hourly = Array.from({ length: 6 }, (_, i) => {
     const from = hourStart - (5 - i) * 3_600_000;
     return {
       hour: Math.round((from - startOfDay(from)) / 3_600_000),
-      sales: paidToday.filter((t) => t.paidAt! >= from && t.paidAt! < from + 3_600_000).reduce((sum, t) => sum + (t.payment?.amount ?? 0), 0),
+      sales: paidAll.filter((t) => t.paidAt! >= from && t.paidAt! < from + 3_600_000).reduce((sum, t) => sum + (t.payment?.amount ?? 0), 0),
     };
   });
 
   const recent: CounterOrder[] = roundsToday
+    .filter(({ table }) => table > 0)
     .sort((a, b) => b.r.placedAt - a.r.placedAt)
     .slice(0, 8)
     .flatMap(({ table, r }) => {
@@ -411,12 +461,14 @@ export function viewCounter(now = Date.now()): CounterView {
       }];
     });
 
-  const open = Object.values(s.tables).filter((t) => !t.paidAt).flatMap((t) => t.rounds.filter((r) => !r.pickedAt));
+  const open = [...Object.values(s.tables).filter((t) => !t.paidAt), ...s.takeaway.filter((o) => o.closedAt === null)].flatMap((t) => t.rounds.filter((r) => !r.pickedAt));
+  const cookTimes = roundsToday.flatMap(({ r }) => (r.acceptedAt && r.readyAt ? [r.readyAt - r.acceptedAt] : []));
   const last = paidToday.sort((a, b) => b.paidAt! - a.paidAt!)[0];
 
   return {
     now,
     shop: resolveReceiptSettings(s.settings.receipt),
+    rooms: floorRooms(),
     tables,
     recent,
     kitchen: {
@@ -432,9 +484,11 @@ export function viewCounter(now = Date.now()): CounterView {
       sales: Math.round(sales * 100) / 100,
       orders: roundsToday.length,
       tablesServed: paidToday.length,
-      avgBill: paidToday.length ? Math.round(sales / paidToday.length) : null,
+      avgBill: paidAll.length ? Math.round(sales / paidAll.length) : null,
+      avgCookMs: cookTimes.length ? cookTimes.reduce((a, b) => a + b, 0) / cookTimes.length : null,
       hourly,
     },
+    takeaway: s.takeaway.filter((o) => o.closedAt === null).sort((a, b) => a.openedAt - b.openedAt).map(takeawayOrder),
   };
 }
 
@@ -583,11 +637,104 @@ export function counterAction(
   save();
 }
 
+/* ------------------------------------------------------------------ */
+/* Takeaway (billed at the counter)                                    */
+/* ------------------------------------------------------------------ */
+
+function takeawayOrder(o: StoredTakeaway): TakeawayOrder {
+  const r = o.rounds[0];
+  const lines = new Map<string, { name: string; qty: number; price: number }>();
+  let subtotal = 0;
+  let items = 0;
+  for (const it of r?.items ?? []) {
+    const key = `${it.menuId}@${it.price}`;
+    const line = lines.get(key) ?? { name: findDish(it.menuId)?.name ?? "Dish", qty: 0, price: it.price };
+    line.qty += it.qty;
+    lines.set(key, line);
+    subtotal += it.price * it.qty;
+    items += it.qty;
+  }
+  const gst = Math.round(subtotal * 0.05 * 100) / 100;
+  return {
+    id: o.sessionId,
+    token: o.token,
+    roundId: r?.id ?? "",
+    name: r?.by ?? null,
+    phone: o.phone,
+    note: r?.note ?? null,
+    placedAt: r?.placedAt ?? o.openedAt,
+    status: r ? roundStatus(r) : "served",
+    acceptedAt: r?.acceptedAt ?? null,
+    readyAt: r?.readyAt ?? null,
+    handedAt: r?.pickedAt ?? null,
+    lines: [...lines.values()],
+    items,
+    subtotal,
+    gst,
+    total: Math.round((subtotal + gst) * 100) / 100,
+    paidAt: o.paidAt ?? o.openedAt,
+    payment: o.payment ?? { method: "cash", amount: 0, mode: "test" },
+  };
+}
+
+/** Takeaway token numbers start at 1 each day (restaurant time). */
+function nextToken(now = Date.now()) {
+  const today = startOfToday();
+  return Math.max(0, ...state().takeaway.filter((o) => o.openedAt >= today && o.openedAt <= now).map((o) => o.token)) + 1;
+}
+
+/**
+ * Bills a takeaway order at the counter: the customer pays first (TEST MODE — no real money moves),
+ * then it goes to the kitchen as "Takeaway #token".
+ */
+export function placeTakeaway(input: { lines: Record<string, number>; method: PayMethod; name?: string; phone?: string; note?: string }): TakeawayOrder {
+  const items = cartItems(input.lines);
+  const phone = String(input.phone ?? "").replace(/[^0-9+ ]/g, "").trim();
+  if (phone && !/^[0-9+ ]{6,16}$/.test(phone)) throw new Error("That phone number doesn't look right");
+  const now = Date.now();
+  const token = nextToken(now);
+  if (token > 9999) throw new Error("Too many takeaway orders today");
+  const subtotal = items.reduce((a, i) => a + i.price * i.qty, 0);
+  const amount = Math.round(subtotal * 1.05 * 100) / 100;
+  const o: StoredTakeaway = {
+    sessionId: randomUUID(),
+    openedAt: now,
+    rounds: [{
+      id: randomUUID(), placedAt: now, by: String(input.name ?? "").trim().slice(0, 30) || undefined, note: String(input.note ?? "").trim().slice(0, 200) || undefined,
+      acceptedAt: null, readyAt: null, pickedAt: null, items,
+    }],
+    billRequestedAt: now,
+    paidAt: now,
+    payment: { method: input.method, amount, mode: "test" },
+    rating: null,
+    requests: [],
+    token,
+    phone: phone || null,
+    closedAt: null,
+  };
+  state().takeaway.push(o);
+  save();
+  return takeawayOrder(o);
+}
+
+export function viewTakeaway(now = Date.now()): TakeawayView {
+  const s = state();
+  const today = startOfToday();
+  return {
+    now,
+    shop: resolveReceiptSettings(s.settings.receipt),
+    orders: s.takeaway.filter((o) => o.openedAt >= today || o.closedAt === null).sort((a, b) => b.openedAt - a.openedAt).map(takeawayOrder),
+    nextToken: nextToken(now),
+    menu: guestMenu(now),
+  };
+}
+
 export function viewReports(now = Date.now()): ReportsView {
   const s = state();
   const today = startOfToday();
   const shop = resolveReceiptSettings(s.settings.receipt);
-  const sessions = [...Object.entries(s.tables).map(([n, t]) => ({ ...t, table: Number(n) })), ...s.history];
+  // takeaway orders (table 0) count in sales, payments and items, but not in tables served; no service charge on them
+  const sessions = [...Object.entries(s.tables).map(([n, t]) => ({ ...t, table: Number(n) })), ...s.history, ...s.takeaway.map((o) => ({ ...o, table: 0 }))];
   const paidToday = sessions.filter((t) => t.paidAt && t.paidAt >= today && t.payment);
   const roundsToday = sessions.flatMap((t) => t.rounds.filter((r) => r.placedAt >= today));
 
@@ -606,7 +753,7 @@ export function viewReports(now = Date.now()): ReportsView {
 
   for (const t of paidToday) {
     const items = t.rounds.flatMap((r) => r.items);
-    const b = billOf(items, shop.serviceChargePct, t.discount);
+    const b = billOf(items, t.table === 0 ? 0 : shop.serviceChargePct, t.discount);
     const paidAmt = t.payment?.amount ?? b.total;
     sales += paidAmt;
     subtotal += b.subtotal;
@@ -649,7 +796,7 @@ export function viewReports(now = Date.now()): ReportsView {
       serviceCharge: Math.round(serviceCharge * 100) / 100,
       discount: Math.round(discount * 100) / 100,
       orders: roundsToday.length,
-      tablesServed: paidToday.length,
+      tablesServed: paidToday.filter((t) => t.table > 0).length,
       avgBill: paidToday.length ? Math.round(sales / paidToday.length) : null,
     },
     byPayment: [...paymentMap.entries()].map(([method, v]) => ({ method, count: v.count, amount: Math.round(v.amount * 100) / 100 })),

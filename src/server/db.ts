@@ -11,12 +11,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { connection } from "next/server";
 import pg from "pg";
-import { FLOOR_TABLES } from "@/lib/floor";
 import { SEED_MENU } from "@/lib/menu";
 import { stationOf } from "@/lib/stations";
 import { dayKey, startOfDay } from "./clock";
 import { SCHEMA_SQL, SCHEMA_VERSION } from "./schema";
-import type { GamesState, HistoryEntry, Player, Room, State, StoredCategory, StoredTable, TableConfig } from "./types";
+import type { GamesState, HistoryEntry, Player, Room, State, StoredCategory, StoredTable, StoredTakeaway, TableConfig } from "./types";
 
 /* ------------------------------------------------------------------ */
 /* Connection                                                          */
@@ -84,7 +83,8 @@ function ready() {
         const s: State = {
           ...emptyState(),
           menu: structuredClone(SEED_MENU).map((cat) => ({ ...cat, station: cat.station ?? stationOf(cat.id) })),
-          tableConfig: FLOOR_TABLES.map((f) => ({ table: f.table, seats: f.seats, code: newCode(), codeAt: now, printedAt: null, scans: { day: "", count: 0 } })),
+          // five starter tables (1–4 seat 8, 5 seats 4); they get floor spots automatically
+          tableConfig: [8, 8, 8, 8, 4].map((seats, i) => ({ table: i + 1, seats, code: newCode(), codeAt: now, printedAt: null, scans: { day: "", count: 0 }, room: "main", x: null, z: null, turn: 0 as const })),
         };
         await write(c, diff(rowsOf(emptyState(), now), rowsOf(s, now)));
       }
@@ -143,9 +143,10 @@ export function state(): State {
 const emptyState = (): State => ({
   tables: {},
   history: [],
+  takeaway: [],
   soldOut: [],
   tableConfig: [],
-  settings: { baseUrl: null, receipt: null },
+  settings: { baseUrl: null, receipt: null, rooms: null },
   menu: [],
   seen: {},
   games: null,
@@ -209,7 +210,9 @@ const LOAD_NAMES = ["settings", "tables", "categories", "items", "sessions", "ro
 function loadSql(scope: Scope, now: number) {
   // only whole numbers and a fixed-format date are put into this text — no user input
   const since = new Date(startOfDay(now)).toISOString();
-  const sessions = scope.history ? `closed_at IS NULL OR closed_at >= '${since}'::timestamptz` : `closed_at IS NULL`;
+  // today's takeaway orders are always loaded: the next token number depends on them
+  const takeaway = `kind = 'takeaway' AND opened_at >= '${since}'::timestamptz`;
+  const sessions = scope.history ? `closed_at IS NULL OR closed_at >= '${since}'::timestamptz OR (${takeaway})` : `closed_at IS NULL OR (${takeaway})`;
   const ids = `SELECT id FROM table_sessions WHERE ${sessions}`;
   return [
     `SELECT key, value FROM app_settings`,
@@ -241,6 +244,7 @@ function toState(results: pg.QueryResult[], scope: Scope, now: number): State {
   for (const r of rows.settings) {
     if (r.key === "base_url") s.settings.baseUrl = r.value ?? null;
     if (r.key === "receipt" && r.value && typeof r.value === "object") s.settings.receipt = r.value;
+    if (r.key === "rooms" && Array.isArray(r.value) && r.value.length) s.settings.rooms = r.value;
   }
 
   s.tableConfig = rows.tables.map((r) => ({
@@ -250,6 +254,10 @@ function toState(results: pg.QueryResult[], scope: Scope, now: number): State {
     codeAt: ms(r.code_at)!,
     printedAt: ms(r.printed_at),
     scans: { day: r.scans_day, count: r.scans_count },
+    room: r.room,
+    x: r.pos_x ?? null,
+    z: r.pos_z ?? null,
+    turn: r.turn === 90 ? 90 : 0,
   }));
 
   const cats = new Map<string, StoredCategory>();
@@ -275,10 +283,12 @@ function toState(results: pg.QueryResult[], scope: Scope, now: number): State {
   }
   s.menu = [...cats.values()];
 
-  const sessions = new Map<string, StoredTable & { table: number; closedAt: number | null; cleanedAt: number | null }>();
+  const sessions = new Map<string, StoredTable & { table: number; closedAt: number | null; cleanedAt: number | null; token: number | null; phone: string | null }>();
   for (const r of rows.sessions) {
     sessions.set(r.id, {
       table: r.table_no,
+      token: r.kind === "takeaway" ? r.token : null,
+      phone: r.customer_phone ?? null,
       sessionId: r.id,
       openedAt: ms(r.opened_at)!,
       rounds: [],
@@ -313,8 +323,9 @@ function toState(results: pg.QueryResult[], scope: Scope, now: number): State {
   for (const r of rows.requests) sessions.get(r.session_id)?.requests.push({ id: r.id, kind: r.kind, at: ms(r.at)!, doneAt: ms(r.done_at) });
 
   for (const x of sessions.values()) {
-    const { table, closedAt, cleanedAt, ...t } = x;
-    if (closedAt === null) s.tables[table] = t;
+    const { table, closedAt, cleanedAt, token, phone, ...t } = x;
+    if (token !== null) s.takeaway.push({ ...t, token, phone, closedAt } satisfies StoredTakeaway);
+    else if (closedAt === null) s.tables[table] = t;
     else s.history.push({ ...t, table, closedAt, ...(cleanedAt ? { cleanedAt } : {}) } as HistoryEntry);
   }
 
@@ -358,6 +369,7 @@ function rowsOf(s: State, now: number): TableRows[] {
 
   const settings = new Map<string, Row>([["base_url", { key: "base_url", value: JSON.stringify(s.settings.baseUrl) }]]);
   if (s.settings.receipt) settings.set("receipt", { key: "receipt", value: JSON.stringify(s.settings.receipt) });
+  if (s.settings.rooms) settings.set("rooms", { key: "rooms", value: JSON.stringify(s.settings.rooms) });
   const tables = map(s.tableConfig, (c) => String(c.table), (c) => ({
     table_no: c.table,
     seats: c.seats,
@@ -366,6 +378,10 @@ function rowsOf(s: State, now: number): TableRows[] {
     printed_at: date(c.printedAt),
     scans_day: c.scans.day,
     scans_count: c.scans.count,
+    room: c.room,
+    pos_x: c.x,
+    pos_z: c.z,
+    turn: c.turn,
   }));
 
   const soldOut = new Set(s.soldOut);
@@ -398,10 +414,13 @@ function rowsOf(s: State, now: number): TableRows[] {
   const rounds = new Map<string, Row>();
   const orderItems = new Map<string, Row>();
   const requests = new Map<string, Row>();
-  const addSession = (t: StoredTable, table: number, closedAt: number | null, cleanedAt: number | null) => {
+  const addSession = (t: StoredTable, table: number | null, closedAt: number | null, cleanedAt: number | null, takeaway?: StoredTakeaway) => {
     sessions.set(t.sessionId, {
       id: t.sessionId,
       table_no: table,
+      kind: takeaway ? "takeaway" : "table",
+      token: takeaway?.token ?? null,
+      customer_phone: takeaway?.phone ?? null,
       opened_at: date(t.openedAt),
       bill_requested_at: date(t.billRequestedAt),
       paid_at: date(t.paidAt),
@@ -433,9 +452,10 @@ function rowsOf(s: State, now: number): TableRows[] {
     for (const q of t.requests) requests.set(q.id, { id: q.id, session_id: t.sessionId, kind: q.kind, at: date(q.at), done_at: date(q.doneAt) });
   };
   for (const h of s.history) addSession(h, h.table, h.closedAt ?? now, h.cleanedAt ?? null);
+  for (const o of s.takeaway) addSession(o, null, o.closedAt, null, o);
   for (const [n, t] of Object.entries(s.tables)) {
-    // an untouched table (nothing ordered or asked) isn't worth a row
-    if (!t.rounds.length && !t.requests.length && !t.paidAt && !t.billRequestedAt) continue;
+    // an untouched table (nothing ordered or asked, no guest pass) isn't worth a row
+    if (!t.rounds.length && !t.requests.length && !t.paidAt && !t.billRequestedAt && !t.passIssued) continue;
     addSession(t, Number(n), null, null);
   }
 

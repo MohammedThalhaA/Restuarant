@@ -5,6 +5,7 @@
 import type { PayMethod } from "@/lib/api-types";
 import type { ShopReceiptSettings } from "@/lib/restaurant";
 import type { Board, GameKind } from "@/lib/games-rules";
+import type { FloorRoom, Turn } from "@/lib/layout";
 import type { Category, MenuItem } from "@/lib/menu";
 
 export interface StoredItem {
@@ -49,10 +50,21 @@ export interface StoredTable {
   discount?: { type: "percent" | "flat"; value: number; reason?: string } | null;
   rating: { stars: number; comment: string } | null;
   requests: StoredRequest[];
+  /** a guest pass (QR scan) points at this session, so it's saved even before anything is ordered */
+  passIssued?: boolean;
 }
 
 /** A finished session: paid and moved off the table. */
 export type HistoryEntry = StoredTable & { table: number; cleanedAt?: number; closedAt?: number };
+
+/** A takeaway order billed at the counter: paid first, one round, closed when handed over. */
+export type StoredTakeaway = StoredTable & {
+  /** "Token #N" — starts at 1 each day */
+  token: number;
+  phone: string | null;
+  /** handed over to the customer */
+  closedAt: number | null;
+};
 
 /** A table the restaurant has, with the secret code printed in its QR. */
 export interface TableConfig {
@@ -63,6 +75,11 @@ export interface TableConfig {
   printedAt: number | null;
   /** QR scans today */
   scans: { day: string; count: number };
+  /** where it stands on the counter's floor plan (null = not placed yet, placed automatically) */
+  room: string;
+  x: number | null;
+  z: number | null;
+  turn: Turn;
 }
 
 export type StoredDish = MenuItem & { deleted?: boolean };
@@ -106,10 +123,12 @@ export interface State {
   tables: Record<string, StoredTable>;
   /** closed sessions — only today's are loaded, and only when the screen needs them */
   history: HistoryEntry[];
+  /** today's takeaway orders (and any older ones not handed over yet) */
+  takeaway: StoredTakeaway[];
   soldOut: string[];
   tableConfig: TableConfig[];
   /** address printed in every QR; null = whatever address the counter is opened on */
-  settings: { baseUrl: string | null; receipt: Partial<ShopReceiptSettings> | null };
+  settings: { baseUrl: string | null; receipt: Partial<ShopReceiptSettings> | null; rooms: FloorRoom[] | null };
   /** the live menu (edited on the counter's Menu page) */
   menu: StoredCategory[];
   /** table → last time a guest phone had its menu open */

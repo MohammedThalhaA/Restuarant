@@ -7,12 +7,12 @@
 
 import { networkInterfaces } from "node:os";
 import type { FloorStatus } from "@/lib/api-types";
-import { floorTable } from "@/lib/floor";
+import { MAX_ROOMS, freeSpot, layoutProblem, roundPos, snap, type FloorRoom, type PlacedTable } from "@/lib/layout";
 import { RESTAURANT } from "@/lib/restaurant";
 import { dayKey } from "./clock";
 import { bad, parseTable } from "./http";
 import { isStaffToken } from "./staff";
-import { getTable, newCode, newTableConfig, save, state, tableConfigs, viewCounter } from "./store";
+import { getTable, newCode, newTableConfig, placedTables, save, state, tableConfigs, viewCounter } from "./store";
 
 export const TABLE_COOKIE = "abc_table";
 const PASS_HOURS = 12;
@@ -37,7 +37,9 @@ export function canUseTable(get: CookieGetter, table: number) {
 export function tablePassCookie(table: number) {
   const c = config(table);
   if (!c) return null;
-  const sessionId = getTable(table).sessionId;
+  const t = getTable(table);
+  t.passIssued = true; // keep this session, or the pass would point at nothing on the next request
+  const sessionId = t.sessionId;
   return `${TABLE_COOKIE}=${encodeURIComponent(`${table}.${c.code}.${sessionId}`)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${PASS_HOURS * 3600}`;
 }
 
@@ -142,7 +144,6 @@ export interface TablesView {
     printedAt: number | null;
     scansToday: number;
     status: FloorStatus;
-    onFloor: boolean;
   }[];
 }
 
@@ -166,12 +167,25 @@ export function viewTables(req: Request, now = Date.now()): TablesView {
       printedAt: c.printedAt,
       scansToday: c.scans.day === day ? c.scans.count : 0,
       status: status.get(c.table) ?? "free",
-      onFloor: Boolean(floorTable(c.table)),
     })),
   };
 }
 
 const seatsOk = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 40;
+
+/** Writes the automatic spots of never-placed tables, so adding one more doesn't move them. */
+function pinPlaces() {
+  for (const p of placedTables()) {
+    const c = config(p.table);
+    if (c) Object.assign(c, { room: p.room, x: p.x, z: p.z, turn: p.turn });
+  }
+}
+
+/** A free spot in the table's room for a table that is new or just changed size. */
+function findSpotFor(c: { table: number; seats: number; room: string; turn: 0 | 90 }) {
+  const others = placedTables().filter((p) => p.room === c.room && p.table !== c.table);
+  return freeSpot(others, c.seats, c.turn);
+}
 
 export function tablesAction(action: string, input: { table?: number; seats?: number; tables?: number[]; url?: string | null }) {
   const s = state();
@@ -182,14 +196,22 @@ export function tablesAction(action: string, input: { table?: number; seats?: nu
       if (!Number.isInteger(table) || table < 1 || table > 999) throw new Error("Table number must be 1–999");
       if (config(table)) throw new Error(`Table ${table} already exists`);
       if (!seatsOk(input.seats)) throw new Error("Seats must be 1–40");
-      s.tableConfig.push(newTableConfig(table, input.seats!));
+      pinPlaces();
+      const added = newTableConfig(table, input.seats!);
+      Object.assign(added, findSpotFor(added));
+      s.tableConfig.push(added);
       break;
     }
-    case "edit":
+    case "edit": {
       if (!c) throw new Error("Unknown table");
       if (!seatsOk(input.seats)) throw new Error("Seats must be 1–40");
+      pinPlaces();
       c.seats = input.seats!;
+      // a bigger table may now bump into a neighbour: move it to a free spot
+      const room = placedTables().filter((p) => p.room === c.room);
+      if (layoutProblem(room)) Object.assign(c, findSpotFor(c));
       break;
+    }
     case "remove": {
       if (!c) throw new Error("Unknown table");
       const open = s.tables[c.table];
@@ -219,5 +241,87 @@ export function tablesAction(action: string, input: { table?: number; seats?: nu
     default:
       throw new Error("Unknown action");
   }
+  save();
+}
+
+/* ------------------------------------------------------------------ */
+/* Counter: floor plan (Edit layout)                                   */
+/* ------------------------------------------------------------------ */
+
+export interface LayoutInput {
+  rooms?: unknown;
+  tables?: unknown;
+  /** table numbers that are new in this layout (get a fresh QR code) */
+  added?: unknown;
+  /** table numbers to take away (only when they have no open bill) */
+  removed?: unknown;
+}
+
+const numberList = (x: unknown) => (Array.isArray(x) ? x.filter((n): n is number => Number.isInteger(n)) : []);
+
+/**
+ * Saves the floor plan from Edit layout in one go: rooms, and for the listed tables their seats,
+ * room, spot and turn. Only tables in `removed` are taken away, so a table someone added on
+ * another screen meanwhile is kept. Moving a table never changes its QR.
+ */
+export function saveLayout(input: LayoutInput) {
+  const s = state();
+  if (!Array.isArray(input.rooms) || !Array.isArray(input.tables)) throw new Error("Nothing to save");
+
+  const rooms: FloorRoom[] = input.rooms.map((r) => {
+    const id = String((r as FloorRoom)?.id ?? "");
+    const name = String((r as FloorRoom)?.name ?? "").trim().replace(/\s+/g, " ");
+    if (!/^[a-z0-9-]{1,24}$/.test(id)) throw new Error("Bad room");
+    if (!name || name.length > 24) throw new Error("Room names need 1–24 letters");
+    return { id, name };
+  });
+  if (!rooms.length) throw new Error("Keep at least one room");
+  if (rooms.length > MAX_ROOMS) throw new Error(`At most ${MAX_ROOMS} rooms`);
+  if (new Set(rooms.map((r) => r.id)).size !== rooms.length) throw new Error("Two rooms have the same id");
+  if (new Set(rooms.map((r) => r.name.toLowerCase())).size !== rooms.length) throw new Error("Two rooms have the same name");
+  const roomIds = new Set(rooms.map((r) => r.id));
+
+  const tables: PlacedTable[] = input.tables.map((raw) => {
+    const t = raw as Partial<PlacedTable>;
+    const table = Number(t.table);
+    if (!Number.isInteger(table) || table < 1 || table > 999) throw new Error("Table numbers must be 1–999");
+    if (!seatsOk(t.seats)) throw new Error(`Table ${table}: seats must be 1–40`);
+    if (!roomIds.has(String(t.room))) throw new Error(`Table ${table}: pick a room`);
+    if (!Number.isFinite(t.x) || !Number.isFinite(t.z) || Math.abs(t.x!) > 400 || Math.abs(t.z!) > 400) throw new Error(`Table ${table}: bad position`);
+    if (t.turn !== 0 && t.turn !== 90) throw new Error(`Table ${table}: bad turn`);
+    return { table, seats: t.seats!, room: String(t.room), x: roundPos(snap(t.x!)), z: roundPos(snap(t.z!)), turn: t.turn };
+  });
+  if (new Set(tables.map((t) => t.table)).size !== tables.length) throw new Error("Two tables have the same number");
+
+  const added = new Set(numberList(input.added));
+  const removed = new Set(numberList(input.removed));
+  const listed = new Set(tables.map((t) => t.table));
+  for (const t of tables) {
+    if (added.has(t.table) && config(t.table)) throw new Error(`Table ${t.table} already exists — give the new table another number`);
+    if (!added.has(t.table) && !config(t.table)) throw new Error(`Table ${t.table} was removed on another screen — press Cancel and edit again`);
+  }
+  for (const n of removed) {
+    if (listed.has(n)) continue;
+    const open = s.tables[n];
+    if (config(n) && open && open.rounds.length && !open.paidAt) throw new Error(`Table ${n} has an open bill — settle it before removing it`);
+  }
+
+  // tables this layout didn't touch keep their spot (their room falls back to the first one if it's gone)
+  const untouched = placedTables()
+    .filter((p) => !listed.has(p.table) && !removed.has(p.table))
+    .map((p) => ({ ...p, room: roomIds.has(p.room) ? p.room : rooms[0].id }));
+  const problem = layoutProblem([...tables, ...untouched]);
+  if (problem) throw new Error(problem);
+
+  s.tableConfig = s.tableConfig.filter((c) => listed.has(c.table) || !removed.has(c.table));
+  for (const t of [...tables, ...untouched]) {
+    let c = config(t.table);
+    if (!c) {
+      c = newTableConfig(t.table, t.seats);
+      s.tableConfig.push(c);
+    }
+    Object.assign(c, { seats: t.seats, room: t.room, x: t.x, z: t.z, turn: t.turn });
+  }
+  s.settings.rooms = rooms;
   save();
 }

@@ -43,7 +43,7 @@ export function KitchenScreen({ onSignedOut }: { onSignedOut: () => void }) {
       if (added.length) {
         const t = added[0];
         const qty = t.items.reduce((n, i) => n + i.qty, 0);
-        setToast(`New order — Table ${t.table} · ${qty} ${qty === 1 ? "item" : "items"}`);
+        setToast(`New order — ${t.takeaway !== null ? `Takeaway #${t.takeaway}` : `Table ${t.table}`} · ${qty} ${qty === 1 ? "item" : "items"}`);
         setFreshIds((s) => new Set([...s, ...added.map((a) => a.id)]));
         if (sound) chime();
         setTimeout(() => setFreshIds((s) => new Set([...s].filter((id) => !added.some((a) => a.id === id)))), 60_000);
