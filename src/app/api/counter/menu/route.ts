@@ -15,10 +15,12 @@ export const GET = route({ history: true }, async (req: Request) => {
  *   { action: "sold-out", id, soldOut }
  *   { action: "add-category", name, station } → { ...view, id }  ·  { action: "edit-category", id, name, station }
  *   { action: "delete-category", id }  ·  { action: "order-categories", ids }
+ *   kitchen sections: { action: "add-station", name, cook } → { ...view, id }  ·  { action: "edit-station", station, name?, cook? }
+ *                     { action: "delete-station", station }  ·  { action: "one-kitchen" } (no sections)
  */
 export const POST = route({ history: true }, async (req: Request) => {
   if (!isStaff(req)) return bad("Staff only", 401);
-  const b = await body<{ action?: string; id?: string; dish?: DishInput; soldOut?: boolean; name?: string; station?: string; ids?: string[] }>(req);
+  const b = await body<{ action?: string; id?: string; dish?: DishInput; soldOut?: boolean; name?: string; station?: string; ids?: string[]; cook?: boolean }>(req);
   if (!b.action) return bad("Missing action");
   let id: string | void = undefined;
   return attempt(() => void (id = menuAction(b.action!, b))) ?? Response.json({ ...adminMenu(), id: id ?? null });

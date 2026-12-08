@@ -9,7 +9,7 @@ import type { CounterRound, CounterTable, PayMethod } from "@/lib/api-types";
 import { formatINR } from "@/lib/order";
 import type { ShopReceiptSettings } from "@/lib/restaurant";
 import { buildThermalBillData, downloadThermalBillPng, printThermalBill, type ThermalBillData } from "@/lib/thermal-bill";
-import { STATUS, ago, rupees } from "./status";
+import { ago, rupees } from "./status";
 
 const METHODS: { id: PayMethod; label: string }[] = [
   { id: "upi", label: "UPI" },
@@ -43,7 +43,7 @@ export function SettleCard({ t, shop, menu, now, onPay, onCleaned, onAction }: {
     }
   };
 
-  const shell = "lift relative flex min-h-0 flex-col overflow-hidden rounded-3xl bg-ink px-[22px] py-[18px] text-white";
+  const shell = "lift relative flex min-h-0 flex-col overflow-hidden rounded-3xl bg-ink px-4 py-3.5 text-white";
   const circle = <span aria-hidden="true" className="pointer-events-none absolute -top-16 -right-12 size-48 rounded-full bg-white/5" />;
 
   if (!t || t.rounds === 0) {
@@ -74,6 +74,13 @@ export function SettleCard({ t, shop, menu, now, onPay, onCleaned, onAction }: {
     now,
   });
 
+  // Items + GST (+ service charge) (− discount), shown in the small line under the buttons
+  const money = (n: number) => (Number.isInteger(n) ? rupees(n) : formatINR(n)); // ₹640, ₹34.50
+  const breakdown =
+    `Items ${money(t.subtotal)} + GST ${money(t.gst)}` +
+    (t.serviceCharge > 0 ? ` + Svc ${money(t.serviceCharge)}` : "") +
+    (t.discount && t.discount.amount > 0 ? ` − Disc ${money(t.discount.amount)}` : "");
+
   const collectAndShowBill = async () => {
     await run(async () => {
       await onPay(t.table, method);
@@ -85,56 +92,40 @@ export function SettleCard({ t, shop, menu, now, onPay, onCleaned, onAction }: {
     <>
     <div className={shell}>
       {circle}
-      <div key={`${t.table}-${paid}`} className="relative flex animate-[rise_.45s_backwards] items-center gap-3">
-        <span className="grid size-[42px] shrink-0 place-items-center rounded-[14px] font-extrabold" style={{ background: STATUS[t.status].color }}>
-          T{t.table}
-        </span>
+      {/* one strip: the amount, then edit order / discount / split and the bill (preview, download, print) */}
+      <div key={`${t.table}-${paid}`} className="relative flex animate-[rise_.45s_backwards] items-end gap-2">
         <div className="min-w-0">
-          <b className="block text-[16px] font-extrabold">{paid ? `Table ${t.table} paid` : `Settle Table ${t.table}`}</b>
-          <small className="text-[11.5px] font-semibold text-white/60">
-            {t.rounds} {t.rounds === 1 ? "order" : "orders"} · {t.items} items{t.billRequestedAt && !paid ? ` · asked ${ago(now - t.billRequestedAt)} ago` : ""}
+          <small className="block truncate text-[11px] font-semibold text-white/60">
+            {paid ? `Table ${t.table} paid by ${t.payment?.method.toUpperCase()}` : t.billRequestedAt ? `To collect · asked ${ago(now - t.billRequestedAt)} ago` : `To collect · Table ${t.table}`}
           </small>
+          <b className="block text-[24px] leading-tight font-extrabold tracking-tight">{rupees(paid ? t.payment?.amount ?? t.total : t.total)}</b>
         </div>
-        <div className="ml-auto text-right">
-          <small className="block text-[11px] font-semibold text-white/60">{paid ? `By ${t.payment?.method.toUpperCase()}` : "To collect"}</small>
-          <b className="text-[26px] font-extrabold tracking-tight">{rupees(paid ? t.payment?.amount ?? t.total : t.total)}</b>
-        </div>
-      </div>
-
-      <div className="relative mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] font-semibold text-white/70">
-        <span>Items {formatINR(t.subtotal)}</span>
-        <span>GST {formatINR(t.gst)}</span>
-        {t.serviceCharge > 0 && <span>Svc {formatINR(t.serviceCharge)}</span>}
-        {t.discount && t.discount.amount > 0 && <span className="text-leaf-300">Disc -{formatINR(t.discount.amount)}</span>}
-      </div>
-
-      <div className="relative mt-2 flex flex-wrap items-center gap-1.5">
-        <button type="button" onClick={() => setOrdersOpen(true)} className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11.5px] font-bold text-white hover:bg-white/20">
-          <ClipboardEdit className="size-3.5" /> Orders
-        </button>
-        {!paid && (
-          <button type="button" onClick={() => setDiscountOpen(true)} className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11.5px] font-bold text-white hover:bg-white/20">
-            <Percent className="size-3.5" /> Discount
+        <div className="ml-auto flex shrink-0 items-center gap-1 pb-0.5">
+          <button type="button" onClick={() => setOrdersOpen(true)} title="Orders — change status, items or quantities" aria-label="Manage orders" className="grid size-7 shrink-0 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/25">
+            <ClipboardEdit className="size-3.5" />
           </button>
-        )}
-        <button type="button" onClick={() => setSplitOpen(true)} className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11.5px] font-bold text-white hover:bg-white/20">
-          <Users className="size-3.5" /> Split
-        </button>
-        <div className="ml-auto flex items-center gap-1">
-          <button type="button" onClick={() => setBillOpen(true)} title="Preview thermal bill" className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11.5px] font-bold text-white hover:bg-white/20">
-            <ReceiptText className="size-3.5" /> Bill
+          {!paid && (
+            <button type="button" onClick={() => setDiscountOpen(true)} title="Discount" aria-label="Discount" className="grid size-7 shrink-0 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/25">
+              <Percent className="size-3.5" />
+            </button>
+          )}
+          <button type="button" onClick={() => setSplitOpen(true)} title="Split the bill" aria-label="Split the bill" className="grid size-7 shrink-0 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/25">
+            <Users className="size-3.5" />
           </button>
-          <button type="button" onClick={() => downloadThermalBillPng(bill)} title="Download PNG bill" className="flex items-center gap-1 rounded-full bg-white/10 px-2 py-1 text-[11.5px] font-bold text-white hover:bg-white/20">
+          <button type="button" onClick={() => setBillOpen(true)} title="Preview thermal bill" aria-label="Preview thermal bill" className="grid size-7 shrink-0 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/25">
+            <ReceiptText className="size-3.5" />
+          </button>
+          <button type="button" onClick={() => downloadThermalBillPng(bill)} title="Download PNG bill" aria-label="Download PNG bill" className="grid size-7 shrink-0 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/25">
             <Download className="size-3.5" />
           </button>
-          <button type="button" onClick={() => printThermalBill(bill)} title="Print thermal bill" className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11.5px] font-bold text-white hover:bg-white/20">
+          <button type="button" onClick={() => printThermalBill(bill)} title="Print thermal bill" aria-label="Print thermal bill" className="grid size-7 shrink-0 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/25">
             <Printer className="size-3.5" />
           </button>
         </div>
       </div>
 
       {paid ? (
-        <div className="relative mt-auto">
+        <div className="relative mt-2.5">
           <button
             type="button"
             disabled={busy}
@@ -143,10 +134,10 @@ export function SettleCard({ t, shop, menu, now, onPay, onCleaned, onAction }: {
           >
             {busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />} Table wiped — free it
           </button>
-          <p className="mt-1.5 text-center text-[10.5px] font-semibold text-white/45">Paid {ago(now - (t.paidAt ?? now))} ago · test mode</p>
+          <p className="mt-1.5 text-center text-[10.5px] font-semibold text-white/45">Paid {ago(now - (t.paidAt ?? now))} ago · {breakdown} · test mode</p>
         </div>
       ) : (
-        <div className="relative mt-auto">
+        <div className="relative mt-2.5">
           <div className="flex gap-2">
             <div className="grid flex-1 grid-cols-3 gap-1 rounded-[14px] bg-white/10 p-1">
               {METHODS.map((m) => (
@@ -171,7 +162,7 @@ export function SettleCard({ t, shop, menu, now, onPay, onCleaned, onAction }: {
               {busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />} Collect
             </button>
           </div>
-          <p className="mt-1.5 text-center text-[10.5px] font-semibold text-white/45">Test mode — no real charge</p>
+          <p className="mt-1.5 text-center text-[10.5px] font-semibold text-white/45">{breakdown} · test mode</p>
         </div>
       )}
     </div>

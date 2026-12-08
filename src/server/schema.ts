@@ -11,7 +11,7 @@
 //   guest_seen ─ last time a guest phone had a table's menu open
 //   game_players, game_rooms, game_wins ─ the table games
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const SCHEMA_SQL = /* sql */ `
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -165,4 +165,16 @@ DO $$ BEGIN
   END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS table_sessions_takeaway ON table_sessions (opened_at) WHERE kind = 'takeaway';
+
+-- v4: kitchen sections. The restaurant edits the list (app_settings 'stations'), so a category's section
+-- is any section id, not one of four fixed ones. Each section's part of an order moves on its own, so a
+-- dish has its own start and pick-up times (the round's times follow its dishes).
+ALTER TABLE menu_categories DROP CONSTRAINT IF EXISTS menu_categories_station_check;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'menu_categories_station_id' AND conrelid = 'menu_categories'::regclass) THEN
+    ALTER TABLE menu_categories ADD CONSTRAINT menu_categories_station_id CHECK (station ~ '^[a-z0-9-]{1,24}$');
+  END IF;
+END $$;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS started_at timestamptz;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS picked_at timestamptz;
 `;

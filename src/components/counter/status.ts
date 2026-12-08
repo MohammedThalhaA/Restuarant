@@ -60,10 +60,11 @@ export function attentionOf(v: CounterView | null, now: number): Attention[] {
     for (const r of t.requests) {
       out.push({ key: `req-${t.table}-${r.at}`, table: t.table, at: r.at, kind: "request", title: `Table ${t.table}: ${requestLabel(r.kind).toLowerCase()}`, detail: ago(now - r.at), ref: r.at });
     }
-    if (t.readyRounds.length) {
-      for (const id of t.readyRounds) {
-        out.push({ key: `ready-${id}`, table: t.table, at: t.since, kind: "ready", title: `Table ${t.table} food is ready`, detail: "Waiting at the pass", ref: id });
-      }
+    for (const id of t.readyRounds) {
+      // each kitchen section's part comes out on its own: say which dishes are waiting, and where
+      const parts = (t.readyParts ?? []).filter((p) => p.roundId === id);
+      const detail = parts.length ? parts.map((p) => `${p.dishes.join(", ")} at ${p.station}`).join(" · ") : "Waiting at the pass";
+      out.push({ key: `ready-${id}-${parts.map((p) => p.station).join("+")}`, table: t.table, at: t.since, kind: "ready", title: `Table ${t.table} food is ready`, detail, ref: id });
     }
     if (t.status === "cleaning" && t.paidAt) {
       out.push({ key: `clean-${t.table}-${t.paidAt}`, table: t.table, at: t.paidAt, kind: "cleaning", title: `Table ${t.table} needs cleaning`, detail: `Paid ${ago(now - t.paidAt)} ago` });

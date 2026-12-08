@@ -7,6 +7,7 @@ import type { ShopReceiptSettings } from "@/lib/restaurant";
 import type { Board, GameKind } from "@/lib/games-rules";
 import type { FloorRoom, Turn } from "@/lib/layout";
 import type { Category, MenuItem } from "@/lib/menu";
+import type { Station } from "@/lib/stations";
 
 export interface StoredItem {
   id: string;
@@ -14,8 +15,12 @@ export interface StoredItem {
   qty: number;
   price: number;
   prep: number;
+  /** when its kitchen section started cooking it (dishes from a "no cooking" section start when ordered) */
+  startedAt?: number | null;
   /** when the cook ticked this dish as done */
   doneAt?: number | null;
+  /** when the waiter took it from the pass (each section's part is picked up on its own) */
+  pickedAt?: number | null;
 }
 
 export interface StoredRound {
@@ -23,11 +28,12 @@ export interface StoredRound {
   placedAt: number;
   by?: string;
   note?: string;
-  /** kitchen pressed "Start cooking" */
+  // The round's times follow its dishes (see syncRound in store.ts):
+  /** the first section started cooking */
   acceptedAt?: number | null;
   /** every dish done */
   readyAt?: number | null;
-  /** waiter picked it up from the pass */
+  /** every dish picked up from the pass */
   pickedAt?: number | null;
   items: StoredItem[];
 }
@@ -128,7 +134,7 @@ export interface State {
   soldOut: string[];
   tableConfig: TableConfig[];
   /** address printed in every QR; null = whatever address the counter is opened on */
-  settings: { baseUrl: string | null; receipt: Partial<ShopReceiptSettings> | null; rooms: FloorRoom[] | null };
+  settings: { baseUrl: string | null; receipt: Partial<ShopReceiptSettings> | null; rooms: FloorRoom[] | null; stations: Station[] | null };
   /** the live menu (edited on the counter's Menu page) */
   menu: StoredCategory[];
   /** table → last time a guest phone had its menu open */

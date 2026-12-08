@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { Ban, Camera, Check, Clock, Eye, EyeOff, GripVertical, Loader2, Minus, Pencil, Plus, Search, Soup, Trash2, Upload, X } from "lucide-react";
+import { Ban, Camera, Check, ChefHat, Clock, EyeOff, GripVertical, Loader2, Minus, Pencil, Plus, Search, Soup, Trash2, Upload, X } from "lucide-react";
 import type { MenuItem } from "@/lib/menu";
 import { CountUp } from "@/components/ui/CountUp";
 import { useLive } from "@/lib/use-live";
@@ -120,14 +121,12 @@ export function MenuScreen() {
               <h1 className="text-[25px] leading-tight font-extrabold tracking-tight">Menu</h1>
               <p className="mt-1 truncate text-[13.5px] font-medium text-muted">Add dishes, change prices and photos, or hide a dish. Guests see changes straight away.</p>
             </div>
-            <a
-              href="/table/1"
-              target="_blank"
-              rel="noreferrer"
+            <Link
+              href="/counter/kitchen"
               className="group ml-auto flex h-12 shrink-0 items-center gap-2 rounded-full bg-white px-6 text-[14.5px] font-extrabold whitespace-nowrap shadow-soft hover:bg-surface hover:shadow-lift"
             >
-              <Eye className="size-[18px] transition-transform duration-300 group-hover:scale-110" /> See it as a guest
-            </a>
+              <ChefHat className="size-[18px] transition-transform duration-300 group-hover:scale-110" /> Kitchen setup
+            </Link>
             <button
               type="button"
               disabled={!v.categories.length}
@@ -737,7 +736,7 @@ function CategoryDialog({ v, cat, onSave, onDelete, onCancel }: {
   onCancel: () => void;
 }) {
   const [name, setName] = useState(cat?.name ?? "");
-  const [station, setStation] = useState<string>(cat?.station ?? "snacks");
+  const [station, setStation] = useState<string>(cat?.station ?? v.stations[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const dishes = cat?.items.length ?? 0;
   const run = async (fn: () => Promise<void>) => {
@@ -763,22 +762,24 @@ function CategoryDialog({ v, cat, onSave, onDelete, onCancel }: {
           className="mt-1 h-12 w-full rounded-2xl bg-surface px-4 text-[16px] font-extrabold outline-none focus:ring-2 focus:ring-leaf-500"
         />
       </label>
-      <div className="mt-4">
-        <span className="text-[12.5px] font-semibold text-muted">Which cook makes it? (kitchen screen filter)</span>
-        <div className="mt-1 grid grid-cols-2 gap-1.5">
-          {v.stations.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              aria-pressed={station === s.id}
-              onClick={() => setStation(s.id)}
-              className={`h-10 rounded-xl text-[12.5px] font-bold ${station === s.id ? "bg-ink text-white" : "bg-surface text-ink/70 hover:bg-line"}`}
-            >
-              {s.name}
-            </button>
-          ))}
+      {v.stations.length > 1 && (
+        <div className="mt-4">
+          <span className="text-[12.5px] font-semibold text-muted">Which kitchen section makes it? (sections are on Kitchen setup)</span>
+          <div className="mt-1 grid grid-cols-2 gap-1.5">
+            {v.stations.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                aria-pressed={station === s.id}
+                onClick={() => setStation(s.id)}
+                className={`h-10 rounded-xl text-[12.5px] font-bold ${station === s.id ? "bg-ink text-white" : "bg-surface text-ink/70 hover:bg-line"}`}
+              >
+                {s.name}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
       <div className="mt-6 flex items-center gap-2.5">
         {cat && (
           <button
@@ -803,3 +804,4 @@ function CategoryDialog({ v, cat, onSave, onDelete, onCancel }: {
     </form>
   );
 }
+

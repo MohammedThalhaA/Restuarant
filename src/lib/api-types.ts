@@ -97,9 +97,16 @@ export interface LobbyView {
   wins: { table: number; wins: number }[];
 }
 
+/** One kitchen section's part of an order round (each section starts and readies only its own part). */
 export interface KitchenTicket {
-  /** the order round id */
+  /** `${roundId}:${station}` */
   id: string;
+  roundId: string;
+  /** the kitchen section this part belongs to */
+  station: import("./stations").StationId;
+  stationName: string;
+  /** false = a "no cooking" section: its dishes are ready as soon as they're ordered */
+  cook: boolean;
   /** 0 for a takeaway order */
   table: number;
   /** takeaway token number (null for a table's order) */
@@ -112,7 +119,7 @@ export interface KitchenTicket {
   readyAt: number | null;
   note: string | null;
   by: string | null;
-  /** longest dish prep time in the order */
+  /** longest dish prep time in this part */
   targetMs: number;
   status: "new" | "cooking" | "ready";
   items: {
@@ -133,6 +140,8 @@ export interface KitchenView {
   avgCookMs: number | null;
   soldOut: string[];
   menu: { id: string; name: string; station: import("./stations").StationId }[];
+  /** the kitchen sections, in order — one tab each */
+  stations: import("./stations").Station[];
 }
 
 /** What a table looks like from the counter. */
@@ -168,8 +177,10 @@ export interface CounterTable {
   payment: { method: PayMethod; amount: number; mode: "test" } | null;
   /** waiter / water / plates … that nobody has handled yet */
   requests: { kind: string; at: number }[];
-  /** orders waiting at the pass for a waiter */
+  /** orders with a part waiting at the pass for a waiter */
   readyRounds: string[];
+  /** each kitchen section's part that's ready on the pass ("Pani Puri ×2" at "Chaat & Snacks") */
+  readyParts: { roundId: string; station: string; dishes: string[] }[];
   /** null when the table was removed but still has an open order */
   seats: number | null;
   place: (Spot & { room: string }) | null;

@@ -3,8 +3,10 @@
 // Storage: Postgres (see db.ts). Route handlers run inside withStore(), which loads the data,
 // lets these plain functions read and change it through state(), and saves what changed.
 //
-// Order flow (driven by the kitchen screen):
+// Order flow (driven by the kitchen screen). An order is split by kitchen section (chaat counter,
+// main kitchen, dessert counter …); each section's part moves on its own:
 //   placed ──Start cooking──▶ cooking ──tick each dish / Mark all ready──▶ ready ──Picked up──▶ served
+// A "no cooking" section's dishes are ready as soon as they're ordered.
 
 import { randomUUID } from "node:crypto";
 import type { ItemStatus } from "@/lib/order";
@@ -14,7 +16,8 @@ import { billOf } from "@/lib/order";
 import { resolveReceiptSettings, type ShopReceiptSettings } from "@/lib/restaurant";
 import { startOfDay, startOfHour } from "./clock";
 import { newCode, state } from "./db";
-import { findDish, guestMenu, isOrderable, menuDishes, stationFor } from "./menu";
+import { findDish, guestMenu, isOrderable, menuDishes, stationFor, stations } from "./menu";
+import type { Station } from "@/lib/stations";
 import type { StoredItem, StoredRound, StoredTable, StoredTakeaway, TableConfig } from "./types";
 
 export { newCode, state };
@@ -79,18 +82,16 @@ function openTableForOrder(table: number): StoredTable {
   return s.tables[table];
 }
 
-function itemStatus(r: StoredRound, it: StoredItem, now: number): ItemStatus {
-  if (r.pickedAt && now - r.pickedAt >= SERVE_DELAY_MS) return "served";
+function itemStatus(it: StoredItem, now: number): ItemStatus {
+  if (it.pickedAt && now - it.pickedAt >= SERVE_DELAY_MS) return "served";
   if (it.doneAt) return "ready";
-  if (r.acceptedAt) return "cooking";
+  if (it.startedAt) return "cooking";
   return "queued";
 }
 
 export function viewTable(table: number, now = Date.now()): TableView {
   const t = getTable(table);
   const rounds: LiveRound[] = t.rounds.map((r) => {
-    // real times where the kitchen has acted, estimates where it hasn't yet
-    const cookAt = r.acceptedAt ?? r.placedAt + EXPECTED_ACCEPT_MS;
     return {
       id: r.id,
       code: r.id.slice(0, 4).toUpperCase(),
@@ -100,12 +101,14 @@ export function viewTable(table: number, now = Date.now()): TableView {
       items: r.items.flatMap((it) => {
         const m = findDish(it.menuId);
         if (!m) return [];
+        // real times where its kitchen section has acted, estimates where it hasn't yet
+        const cookAt = it.startedAt ?? r.placedAt + EXPECTED_ACCEPT_MS;
         const readyAt = it.doneAt ?? cookAt + it.prep * MIN;
-        const servedAt = r.pickedAt ? r.pickedAt + SERVE_DELAY_MS : readyAt + EXPECTED_SERVE_MS;
+        const servedAt = it.pickedAt ? it.pickedAt + SERVE_DELAY_MS : readyAt + EXPECTED_SERVE_MS;
         return [{
           id: it.id, menuId: it.menuId, roundId: r.id, name: m.name, note: m.note, image: m.image, tint: m.tint,
           qty: it.qty, price: it.price, isVeg: m.isVeg, spice: m.spice,
-          status: itemStatus(r, it, now), cookAt, readyAt, servedAt,
+          status: itemStatus(it, now), cookAt, readyAt, servedAt,
         }];
       }),
     };
@@ -126,8 +129,53 @@ export function viewTable(table: number, now = Date.now()): TableView {
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* Kitchen sections: each one's part of a round moves on its own      */
+/* ------------------------------------------------------------------ */
+
+/** The kitchen section that makes a dish. */
+function sectionOf(menuId: string): Station {
+  const m = findDish(menuId);
+  return m ? stationFor(m.categoryId) : stations()[0];
+}
+
+/** A new dish line. A "no cooking" section's dish is ready the moment it's ordered. */
+function newItem(menuId: string, qty: number, price: number, prep: number, at: number): StoredItem {
+  const cook = sectionOf(menuId).cook;
+  return { id: randomUUID(), menuId, qty, price, prep, startedAt: cook ? null : at, doneAt: cook ? null : at, pickedAt: null };
+}
+
+/** A round split by kitchen section, in the sections' order. */
+function partsOf(r: StoredRound): { station: Station; items: StoredItem[] }[] {
+  const by = new Map<string, { station: Station; items: StoredItem[] }>();
+  for (const it of r.items) {
+    const station = sectionOf(it.menuId);
+    const part = by.get(station.id) ?? { station, items: [] };
+    part.items.push(it);
+    by.set(station.id, part);
+  }
+  const order = stations().map((s) => s.id);
+  return [...by.values()].sort((a, b) => order.indexOf(a.station.id) - order.indexOf(b.station.id));
+}
+
+/** Where one section's part of an order is. */
+function partStatus(items: StoredItem[]): "new" | "cooking" | "ready" | "picked" {
+  if (items.every((i) => i.pickedAt)) return "picked";
+  if (items.every((i) => i.doneAt)) return "ready";
+  if (items.some((i) => i.startedAt)) return "cooking";
+  return "new";
+}
+
+/** Keeps the round's own times in step with its dishes (the counter, reports and stats read them). */
+function syncRound(r: StoredRound) {
+  const started = r.items.flatMap((i) => (i.startedAt ? [i.startedAt] : []));
+  r.acceptedAt = started.length ? Math.min(...started) : null;
+  r.readyAt = r.items.length && r.items.every((i) => i.doneAt) ? Math.max(...r.items.map((i) => i.doneAt!)) : null;
+  r.pickedAt = r.items.length && r.items.every((i) => i.pickedAt) ? Math.max(...r.items.map((i) => i.pickedAt!)) : null;
+}
+
 /** The dishes of a cart, checked against the live menu (prices come from the menu, not the phone). */
-function cartItems(lines: Record<string, number>): StoredItem[] {
+function cartItems(lines: Record<string, number>, at: number): StoredItem[] {
   const soldOut = new Set(state().soldOut);
   const items: StoredItem[] = [];
   for (const [menuId, raw] of Object.entries(lines ?? {})) {
@@ -136,20 +184,23 @@ function cartItems(lines: Record<string, number>): StoredItem[] {
     if (!m || !Number.isFinite(qty) || qty < 1 || qty > 50) continue;
     if (!isOrderable(menuId)) throw new Error(`Sorry — ${m.name} is no longer on the menu. Remove it from your cart.`);
     if (soldOut.has(menuId)) throw new Error(`Sorry — ${m.name} just sold out. Remove it from your cart.`);
-    items.push({ id: randomUUID(), menuId, qty, price: m.price, prep: m.prep, doneAt: null });
+    items.push(newItem(menuId, qty, m.price, m.prep, at));
   }
   if (items.length === 0) throw new Error("Your cart is empty");
   return items;
 }
 
 export function placeOrder(table: number, lines: Record<string, number>, by?: string, note?: string) {
-  const items = cartItems(lines);
+  const now = Date.now();
+  const items = cartItems(lines, now);
   const t = openTableForOrder(table);
   if (t.billRequestedAt) t.billRequestedAt = null; // ordering more re-opens the bill
-  t.rounds.push({
-    id: randomUUID(), placedAt: Date.now(), by: by?.slice(0, 30), note: note?.trim().slice(0, 200) || undefined,
+  const r: StoredRound = {
+    id: randomUUID(), placedAt: now, by: by?.slice(0, 30), note: note?.trim().slice(0, 200) || undefined,
     acceptedAt: null, readyAt: null, pickedAt: null, items,
-  });
+  };
+  syncRound(r);
+  t.rounds.push(r);
   save();
 }
 
@@ -219,49 +270,62 @@ function findRound(roundId: string): { t: StoredTable; r: StoredRound; index: nu
   throw new Error("That order is gone");
 }
 
-export function kitchenAction(action: string, roundId: string, itemId?: string) {
-  const { r, takeaway } = findRound(roundId);
+/**
+ * A kitchen action on one section's part of an order (`station`), or on the whole order when no
+ * section is given (the counter's "Picked up", the takeaway "Handed over").
+ */
+export function kitchenAction(action: string, roundId: string, itemId?: string, station?: string) {
+  const { t, r, index, takeaway } = findRound(roundId);
   const now = Date.now();
+  const mine = station ? r.items.filter((i) => sectionOf(i.menuId).id === station) : r.items;
+  if (!mine.length) throw new Error("That order is gone");
   switch (action) {
     case "start":
-      r.acceptedAt ??= now;
+      for (const i of mine) i.startedAt ??= now;
       break;
     case "toggle-item": {
-      const it = r.items.find((i) => i.id === itemId);
+      const it = mine.find((i) => i.id === itemId);
       if (!it) throw new Error("Unknown dish");
-      r.acceptedAt ??= now;
+      for (const i of mine) i.startedAt ??= now;
       it.doneAt = it.doneAt ? null : now;
-      r.readyAt = r.items.every((i) => i.doneAt) ? now : null;
       break;
     }
     case "all-ready":
-      r.acceptedAt ??= now;
-      for (const i of r.items) i.doneAt ??= now;
-      r.readyAt = now;
+      // only this section's dishes — another section's dishes stay as they are
+      for (const i of mine) {
+        i.startedAt ??= now;
+        i.doneAt ??= now;
+      }
       break;
-    case "picked":
-      if (!r.readyAt) throw new Error("Mark the order ready first");
-      r.pickedAt = now;
-      // a takeaway order is done once the customer has it
-      if (takeaway) takeaway.closedAt = now;
+    case "picked": {
+      // a section's part goes out only when all of it is ready
+      const parts = station ? [mine] : partsOf(r).map((p) => p.items);
+      const ready = parts.filter((p) => partStatus(p) === "ready");
+      if (!ready.length) throw new Error("Mark the order ready first");
+      for (const p of ready) for (const i of p) i.pickedAt ??= now;
       break;
+    }
     case "back-to-cooking":
-      if (takeaway) takeaway.closedAt = null;
-      r.pickedAt = null;
-      r.readyAt = null;
-      for (const i of r.items) i.doneAt = null;
+      for (const i of mine) {
+        i.startedAt ??= now;
+        i.doneAt = null;
+        i.pickedAt = null;
+      }
       break;
     case "cancel": {
-      const { t, index } = findRound(roundId);
       if (takeaway) throw new Error("A takeaway order is already paid — it can't be cancelled here");
       if (t.paidAt) throw new Error("Table already paid");
-      if (r.pickedAt) throw new Error("Already served");
-      t.rounds.splice(index, 1);
+      if (mine.some((i) => i.pickedAt)) throw new Error("Already served");
+      r.items = r.items.filter((i) => !mine.includes(i));
+      if (!r.items.length) t.rounds.splice(index, 1);
       break;
     }
     default:
       throw new Error("Unknown action");
   }
+  syncRound(r);
+  // a takeaway order is done once the customer has all of it
+  if (takeaway) takeaway.closedAt = takeaway.rounds.every((x) => x.pickedAt) ? (takeaway.closedAt ?? now) : null;
   save();
 }
 
@@ -288,25 +352,34 @@ export function viewKitchen(now = Date.now()): KitchenView {
     }
     if (r.readyAt && r.readyAt >= today && r.acceptedAt) cookTimes.push(r.readyAt - r.acceptedAt);
     if (past) continue;
-    const target = Math.max(...r.items.map((it) => it.prep)) * MIN;
-    tickets.push({
-      id: r.id,
-      table,
-      takeaway,
-      code: r.id.slice(0, 4).toUpperCase(),
-      round: i + 1,
-      placedAt: r.placedAt,
-      acceptedAt: r.acceptedAt ?? null,
-      readyAt: r.readyAt ?? null,
-      note: r.note ?? null,
-      by: r.by ?? null,
-      targetMs: target,
-      status: r.readyAt ? "ready" : r.acceptedAt ? "cooking" : "new",
-      items: r.items.flatMap((it) => {
-        const m = findDish(it.menuId);
-        return m ? [{ id: it.id, menuId: it.menuId, name: m.name, qty: it.qty, isVeg: m.isVeg, station: stationFor(m.categoryId), doneAt: it.doneAt ?? null }] : [];
-      }),
-    });
+    // one ticket per kitchen section: the chaat counter sees only its part of the order
+    for (const { station, items } of partsOf(r)) {
+      const status = partStatus(items);
+      if (status === "picked") continue;
+      const started = items.flatMap((it) => (it.startedAt ? [it.startedAt] : []));
+      tickets.push({
+        id: `${r.id}:${station.id}`,
+        roundId: r.id,
+        station: station.id,
+        stationName: station.name,
+        cook: station.cook,
+        table,
+        takeaway,
+        code: r.id.slice(0, 4).toUpperCase(),
+        round: i + 1,
+        placedAt: r.placedAt,
+        acceptedAt: started.length ? Math.min(...started) : null,
+        readyAt: status === "ready" ? Math.max(...items.map((it) => it.doneAt!)) : null,
+        note: r.note ?? null,
+        by: r.by ?? null,
+        targetMs: Math.max(...items.map((it) => it.prep)) * MIN,
+        status,
+        items: items.flatMap((it) => {
+          const m = findDish(it.menuId);
+          return m ? [{ id: it.id, menuId: it.menuId, name: m.name, qty: it.qty, isVeg: m.isVeg, station: station.id, doneAt: it.doneAt ?? null }] : [];
+        }),
+      });
+    }
   }
   tickets.sort((a, b) => a.placedAt - b.placedAt);
 
@@ -316,7 +389,8 @@ export function viewKitchen(now = Date.now()): KitchenView {
     servedToday,
     avgCookMs: cookTimes.length ? cookTimes.reduce((a, b) => a + b, 0) / cookTimes.length : null,
     soldOut: soldOutList(),
-    menu: menuDishes().map((m) => ({ id: m.id, name: m.name, station: stationFor(m.categoryId) })),
+    menu: menuDishes().map((m) => ({ id: m.id, name: m.name, station: stationFor(m.categoryId).id })),
+    stations: stations(),
   };
 }
 
@@ -329,8 +403,20 @@ const SEEN_MS = 90_000;
 function roundStatus(r: StoredRound): CounterOrder["status"] {
   if (r.pickedAt) return "served";
   if (r.readyAt) return "ready";
-  if (r.acceptedAt) return "cooking";
+  if (r.items.some((i) => i.startedAt && !i.doneAt)) return "cooking";
   return "new";
+}
+
+/** A dish's own status (its kitchen section moves on its own). */
+const dishStatus = (it: StoredItem): CounterOrder["status"] => (it.pickedAt ? "served" : it.doneAt ? "ready" : it.startedAt ? "cooking" : "new");
+
+/** The sections' parts of a table's orders that are ready on the pass, waiting for the waiter. */
+function readyParts(rounds: StoredRound[]) {
+  return rounds.flatMap((r) =>
+    partsOf(r)
+      .filter((p) => partStatus(p.items) === "ready")
+      .map((p) => ({ roundId: r.id, station: p.station.name, since: Math.max(...p.items.map((i) => i.doneAt!)), dishes: p.items.map((i) => `${findDish(i.menuId)?.name ?? "Dish"} ×${i.qty}`) })),
+  );
 }
 
 function counterTable(table: number, t: StoredTable | undefined, now: number, place: CounterTable["place"], seats: number | null): CounterTable {
@@ -354,7 +440,9 @@ function counterTable(table: number, t: StoredTable | undefined, now: number, pl
   const discount: BillDiscount | null = t?.discount && b.discountAmount > 0 ? { ...t.discount, amount: b.discountAmount } : null;
   const rounds = t?.rounds ?? [];
   const lastSeen = state().seen[table] ?? 0;
-  const readyRounds = rounds.filter((r) => r.readyAt && !r.pickedAt).map((r) => r.id);
+  const ready = readyParts(rounds);
+  const readyRounds = [...new Set(ready.map((p) => p.roundId))];
+  const openItems = rounds.flatMap((r) => r.items.map((it) => ({ r, it })));
   const activeRounds: CounterRound[] = rounds.map((r) => ({
     id: r.id,
     code: r.id.slice(0, 4).toUpperCase(),
@@ -375,9 +463,10 @@ function counterTable(table: number, t: StoredTable | undefined, now: number, pl
     const last = rounds.at(-1)!;
     if (t.paidAt) [status, since] = ["cleaning", t.paidAt];
     else if (t.billRequestedAt) [status, since] = ["bill", t.billRequestedAt];
-    else if (readyRounds.length) [status, since] = ["ready", Math.min(...rounds.filter((r) => readyRounds.includes(r.id)).map((r) => r.readyAt!))];
-    else if (rounds.some((r) => r.acceptedAt && !r.readyAt)) [status, since] = ["cooking", Math.min(...rounds.filter((r) => r.acceptedAt && !r.readyAt).map((r) => r.acceptedAt!))];
-    else if (rounds.some((r) => !r.acceptedAt)) [status, since] = ["ordered", Math.min(...rounds.filter((r) => !r.acceptedAt).map((r) => r.placedAt))];
+    // by dish, since each kitchen section's part moves on its own
+    else if (ready.length) [status, since] = ["ready", Math.min(...ready.map((p) => p.since))];
+    else if (openItems.some(({ it }) => it.startedAt && !it.doneAt)) [status, since] = ["cooking", Math.min(...openItems.filter(({ it }) => it.startedAt && !it.doneAt).map(({ it }) => it.startedAt!))];
+    else if (openItems.some(({ it }) => !it.startedAt)) [status, since] = ["ordered", Math.min(...openItems.filter(({ it }) => !it.startedAt).map(({ r }) => r.placedAt))];
     else [status, since] = ["eating", last.pickedAt ?? last.placedAt];
   } else if (now - lastSeen < SEEN_MS) {
     [status, since] = ["seated", t?.openedAt ?? lastSeen];
@@ -403,11 +492,12 @@ function counterTable(table: number, t: StoredTable | undefined, now: number, pl
     payment: t?.payment ?? null,
     requests: (t?.requests ?? []).filter((r) => !r.doneAt && !t?.paidAt).map(({ kind, at }) => ({ kind, at })),
     readyRounds,
+    readyParts: ready.map(({ roundId, station, dishes }) => ({ roundId, station, dishes })),
     seats,
     place,
     dishes: rounds.flatMap((r, i) => r.items.flatMap((it) => {
       const m = findDish(it.menuId);
-      return m ? [{ id: it.id, name: m.name, image: m.image, qty: it.qty, price: it.price, round: i + 1, status: it.doneAt && !r.pickedAt ? "ready" as const : roundStatus(r) }] : [];
+      return m ? [{ id: it.id, name: m.name, image: m.image, qty: it.qty, price: it.price, round: i + 1, status: dishStatus(it) }] : [];
     })),
     notes: rounds.flatMap((r) => (r.note?.trim() ? [r.note.trim()] : [])),
     timeline: {
@@ -461,7 +551,9 @@ export function viewCounter(now = Date.now()): CounterView {
       }];
     });
 
-  const open = [...Object.values(s.tables).filter((t) => !t.paidAt), ...s.takeaway.filter((o) => o.closedAt === null)].flatMap((t) => t.rounds.filter((r) => !r.pickedAt));
+  // kitchen tickets: one per section's part of each open order
+  const open = [...Object.values(s.tables).filter((t) => !t.paidAt), ...s.takeaway.filter((o) => o.closedAt === null)]
+    .flatMap((t) => t.rounds.flatMap((r) => partsOf(r).map((p) => partStatus(p.items))));
   const cookTimes = roundsToday.flatMap(({ r }) => (r.acceptedAt && r.readyAt ? [r.readyAt - r.acceptedAt] : []));
   const last = paidToday.sort((a, b) => b.paidAt! - a.paidAt!)[0];
 
@@ -472,9 +564,9 @@ export function viewCounter(now = Date.now()): CounterView {
     tables,
     recent,
     kitchen: {
-      new: open.filter((r) => !r.acceptedAt).length,
-      cooking: open.filter((r) => r.acceptedAt && !r.readyAt).length,
-      ready: open.filter((r) => r.readyAt).length,
+      new: open.filter((p) => p === "new").length,
+      cooking: open.filter((p) => p === "cooking").length,
+      ready: open.filter((p) => p === "ready").length,
     },
     menu: menuDishes()
       .filter((d) => isOrderable(d.id))
@@ -541,27 +633,27 @@ export function counterAction(
     case "set-round-status": {
       if (!input.roundId || !input.status) throw new Error("Missing order status");
       const { r } = findRound(input.roundId);
-      if (input.status === "new") {
-        r.acceptedAt = null;
-        r.readyAt = null;
-        r.pickedAt = null;
-        for (const it of r.items) it.doneAt = null;
-      } else if (input.status === "cooking") {
-        r.acceptedAt ??= now;
-        r.readyAt = null;
-        r.pickedAt = null;
-        for (const it of r.items) it.doneAt = null;
-      } else if (input.status === "ready") {
-        r.acceptedAt ??= now;
-        r.readyAt ??= now;
-        r.pickedAt = null;
-        for (const it of r.items) it.doneAt ??= now;
-      } else if (input.status === "served") {
-        r.acceptedAt ??= now;
-        r.readyAt ??= now;
-        r.pickedAt = now - SERVE_DELAY_MS;
-        for (const it of r.items) it.doneAt ??= now;
+      // the whole order, every kitchen section's part
+      for (const it of r.items) {
+        if (input.status === "new") {
+          it.startedAt = null;
+          it.doneAt = null;
+          it.pickedAt = null;
+        } else if (input.status === "cooking") {
+          it.startedAt ??= now;
+          it.doneAt = null;
+          it.pickedAt = null;
+        } else if (input.status === "ready") {
+          it.startedAt ??= now;
+          it.doneAt ??= now;
+          it.pickedAt = null;
+        } else if (input.status === "served") {
+          it.startedAt ??= now;
+          it.doneAt ??= now;
+          it.pickedAt = now - SERVE_DELAY_MS;
+        }
       }
+      syncRound(r);
       break;
     }
     case "update-item-qty": {
@@ -575,6 +667,7 @@ export function counterAction(
       if (qty <= 0) r.items.splice(idx, 1);
       else r.items[idx].qty = Math.min(50, qty);
       if (r.items.length === 0) t.rounds.splice(index, 1);
+      else syncRound(r);
       break;
     }
     case "add-item": {
@@ -586,18 +679,22 @@ export function counterAction(
       if (t.paidAt) throw new Error("Table already paid");
       const targetRound = (input.roundId ? t.rounds.find((r) => r.id === input.roundId) : undefined) ?? t.rounds.at(-1);
       if (targetRound) {
-        const existing = targetRound.items.find((i) => i.menuId === m.id && i.price === m.price);
+        // add to the same dish only if its section hasn't started it, so the extra gets cooked too
+        const existing = targetRound.items.find((i) => i.menuId === m.id && i.price === m.price && !i.startedAt);
         if (existing) existing.qty = Math.min(50, existing.qty + qty);
-        else targetRound.items.push({ id: randomUUID(), menuId: m.id, qty, price: m.price, prep: m.prep, doneAt: null });
+        else targetRound.items.push(newItem(m.id, qty, m.price, m.prep, now));
+        syncRound(targetRound);
       } else {
-        t.rounds.push({
+        const r: StoredRound = {
           id: randomUUID(),
           placedAt: now,
           acceptedAt: null,
           readyAt: null,
           pickedAt: null,
-          items: [{ id: randomUUID(), menuId: m.id, qty, price: m.price, prep: m.prep, doneAt: null }],
-        });
+          items: [newItem(m.id, qty, m.price, m.prep, now)],
+        };
+        syncRound(r);
+        t.rounds.push(r);
       }
       break;
     }
@@ -688,10 +785,10 @@ function nextToken(now = Date.now()) {
  * then it goes to the kitchen as "Takeaway #token".
  */
 export function placeTakeaway(input: { lines: Record<string, number>; method: PayMethod; name?: string; phone?: string; note?: string }): TakeawayOrder {
-  const items = cartItems(input.lines);
+  const now = Date.now();
+  const items = cartItems(input.lines, now);
   const phone = String(input.phone ?? "").replace(/[^0-9+ ]/g, "").trim();
   if (phone && !/^[0-9+ ]{6,16}$/.test(phone)) throw new Error("That phone number doesn't look right");
-  const now = Date.now();
   const token = nextToken(now);
   if (token > 9999) throw new Error("Too many takeaway orders today");
   const subtotal = items.reduce((a, i) => a + i.price * i.qty, 0);
@@ -712,6 +809,7 @@ export function placeTakeaway(input: { lines: Record<string, number>; method: Pa
     phone: phone || null,
     closedAt: null,
   };
+  syncRound(o.rounds[0]);
   state().takeaway.push(o);
   save();
   return takeawayOrder(o);
