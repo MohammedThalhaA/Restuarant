@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { motion } from "motion/react";
 import { ArrowRight, BadgeCheck, ReceiptText, Users } from "lucide-react";
+import type { BillDiscount } from "@/lib/api-types";
 import { GST_RATE, formatINR } from "@/lib/order";
 
 interface Props {
@@ -10,13 +11,30 @@ interface Props {
   phones: number;
   subtotal: number;
   gst: number;
+  serviceChargePct?: number;
+  serviceCharge?: number;
+  discount?: BillDiscount | null;
+  discountAmount?: number;
   total: number;
   billRequested: boolean;
   paid: boolean;
   onRequestBill: () => void;
 }
 
-export function BillCard({ table, phones, subtotal, gst, total, billRequested, paid, onRequestBill }: Props) {
+export function BillCard({
+  table,
+  phones,
+  subtotal,
+  gst,
+  serviceChargePct = 0,
+  serviceCharge = 0,
+  discount,
+  discountAmount = 0,
+  total,
+  billRequested,
+  paid,
+  onRequestBill,
+}: Props) {
   return (
     <section className="rounded-[28px] bg-surface p-4">
       <div className="mb-2 flex items-center justify-between">
@@ -36,6 +54,18 @@ export function BillCard({ table, phones, subtotal, gst, total, billRequested, p
           <dt>GST ({Math.round(GST_RATE * 100)}%)</dt>
           <dd className="font-medium text-ink">{formatINR(gst)}</dd>
         </div>
+        {serviceCharge > 0 && (
+          <div className="flex justify-between py-1 text-ink/65">
+            <dt>Service charge ({serviceChargePct}%)</dt>
+            <dd className="font-medium text-ink">{formatINR(serviceCharge)}</dd>
+          </div>
+        )}
+        {discountAmount > 0 && (
+          <div className="flex justify-between py-1 font-semibold text-leaf-600">
+            <dt>Discount{discount?.type === "percent" ? ` (${discount.value}%)` : ""}</dt>
+            <dd>-{formatINR(discountAmount)}</dd>
+          </div>
+        )}
         <div className="mt-2 flex items-baseline justify-between border-t border-dashed border-ink/10 pt-3">
           <dt className="text-[15px] font-bold">To pay</dt>
           <dd className="text-[22px] font-extrabold tracking-tight">{formatINR(total)}</dd>

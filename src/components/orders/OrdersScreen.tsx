@@ -48,7 +48,8 @@ export function OrdersScreen({ table, mascotClips }: { table: number; mascotClip
   const items = useMemo(() => (view?.rounds ?? []).flatMap((r) => r.items), [view]);
   const hasOrder = items.length > 0;
   const stage: OrderStage = hasOrder ? stageOf(items) : "placed";
-  const bill = useMemo(() => billOf(items), [items]);
+  const serviceChargePct = view?.shop.serviceChargePct ?? 0;
+  const bill = useMemo(() => billOf(items, serviceChargePct, view?.discount), [items, serviceChargePct, view?.discount]);
   const paid = Boolean(view?.paidAt);
   const waiterCalled = Boolean(view?.lastWaiterCallAt && now - view.lastWaiterCallAt < 60_000);
   const waiterFirstName = meta.waiter.name.split(" ")[0];
@@ -177,6 +178,10 @@ export function OrdersScreen({ table, mascotClips }: { table: number; mascotClip
                 phones={view.rounds.length}
                 subtotal={bill.subtotal}
                 gst={bill.gst}
+                serviceChargePct={serviceChargePct}
+                serviceCharge={bill.serviceCharge}
+                discount={view.discount}
+                discountAmount={bill.discountAmount}
                 total={bill.total}
                 billRequested={Boolean(view.billRequestedAt)}
                 paid={paid}

@@ -220,6 +220,7 @@ export function placeOrder(table: number, lines: Record<string, number>, by?: st
   const items = cartItems(lines, now);
   const t = openTableForOrder(table);
   if (t.billRequestedAt) t.billRequestedAt = null; // ordering more re-opens the bill
+  for (const q of t.requests) if (q.kind.startsWith("pay-") && !q.doneAt) q.doneAt = now;
   const r: StoredRound = {
     id: randomUUID(), placedAt: now, by: by?.slice(0, 30), note: note?.trim().slice(0, 200) || undefined,
     acceptedAt: null, readyAt: null, pickedAt: null, items,

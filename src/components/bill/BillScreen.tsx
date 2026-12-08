@@ -275,6 +275,12 @@ export function BillScreen({ table, mascotClips }: { table: number; mascotClips:
                 Keep {claim.method.toUpperCase()}
               </button>
             )}
+            <Link
+              href={`/table/${table}`}
+              className="mt-4 flex h-11 items-center justify-center gap-2 rounded-full border-[1.5px] border-dashed border-ink/15 text-[13px] font-semibold text-ink/70"
+            >
+              Order more — joins this same bill
+            </Link>
             </>
             )}
           </>
